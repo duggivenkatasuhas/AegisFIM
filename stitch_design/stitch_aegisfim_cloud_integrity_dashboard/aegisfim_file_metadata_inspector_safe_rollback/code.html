@@ -1,0 +1,462 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AegisFIM — File Metadata Inspector &amp; Safe Rollback</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#F3F4F6',
+        'canvas-alt': '#EDEDED',
+        'surface': '#FFFFFF',
+        'on-surface': '#000000',
+        'on-surface-muted': '#5C6370',
+        'surface-subtle': '#F9FAFB',
+        'primary': '#000000',
+        'on-primary': '#FFFFFF',
+        'mint': '#76FB91',
+        'on-mint': '#002109',
+        'mint-soft': '#C6FFC8',
+        'border': '#E5E7EB',
+        'border-strong': '#D1D5DB',
+        'tamper-red': '#EF4444',
+        'tamper-tint': '#FEF2F2',
+        'on-tamper-tint': '#991B1B',
+        'drift-amber': '#F59E0B',
+        'drift-tint': '#FFFBEB',
+        'on-drift-tint': '#92400E',
+        'verified-dot': '#10B981',
+        'verified-tint': '#ECFDF5',
+        'on-verified-tint': '#065F46',
+        'missing-gray': '#9CA3AF',
+        'missing-tint': '#F3F4F6',
+        'on-missing-tint': '#374151',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'md': '10px',
+        'lg': '14px',
+        'card': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"Outfit"', 'sans-serif'],
+        'headline': ['"Outfit"', 'sans-serif'],
+        'title': ['"Outfit"', 'sans-serif'],
+        'body': ['"Outfit"', 'sans-serif'],
+        'label': ['"Outfit"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '44px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'display-lg-mobile': ['32px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.06em', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] {
+      display: none !important;
+    }
+  </style>
+</head>
+<body class="bg-canvas text-on-surface font-body antialiased">
+  <div class="relative min-h-[1024px] flex" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Background: Dimmed Main Dashboard -->
+    <div aria-hidden="true" class="flex-1 min-h-[1024px] flex flex-col opacity-45 pointer-events-none select-none overflow-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="min-w-[1100px] flex-1 flex flex-col">
+      <!-- Top Horizontal Navigation Bar -->
+      <header class="bg-surface border-b border-border">
+        <div class="max-w-[1440px] mx-auto px-xl py-md flex items-center justify-between gap-md">
+          <div class="flex items-center gap-sm shrink-0">
+            <span class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary text-on-primary">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                <path d="M12 2L4 6.5V12.5C4 17.5 7.4 21.8 12 23C16.6 21.8 20 17.5 20 12.5V6.5L12 2Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path>
+                <path d="M9 12L11 14L15.5 9.5" stroke="#76FB91" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </span>
+            <span class="font-headline text-headline-md text-on-surface tracking-tight whitespace-nowrap">AegisFIM</span>
+          </div>
+
+          <nav class="hidden lg:flex items-center gap-xs shrink-0">
+            <span class="px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-lg whitespace-nowrap">Overview</span>
+            <span class="px-sm py-xs rounded-full text-on-surface-muted font-label text-label-lg whitespace-nowrap">Monitored Files</span>
+            <span class="px-sm py-xs rounded-full text-on-surface-muted font-label text-label-lg whitespace-nowrap">Version Vault</span>
+            <span class="px-sm py-xs rounded-full text-on-surface-muted font-label text-label-lg whitespace-nowrap">Tamper-Evident Audit Log</span>
+            <span class="px-sm py-xs rounded-full text-on-surface-muted font-label text-label-lg whitespace-nowrap">Crypto &amp; Storage Settings</span>
+          </nav>
+
+          <div class="flex items-center gap-sm shrink-0">
+            <div class="hidden xl:inline-flex items-center gap-xs px-md py-xs rounded-full bg-surface-subtle border border-border">
+              <span class="w-2 h-2 rounded-full bg-verified-dot"></span>
+              <span class="font-mono text-mono-sm text-on-surface whitespace-nowrap">prod-finance-vault • Live</span>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Main Dashboard Preview -->
+      <div class="flex-1 w-full max-w-[1440px] mx-auto px-2xl py-2xl flex flex-col gap-2xl">
+        <div class="flex items-end justify-between gap-lg">
+          <div class="flex flex-col gap-xs">
+            <p class="font-label text-label-sm uppercase text-on-surface-muted">REAL-TIME OBJECT INTEGRITY &amp; RECOVERY</p>
+            <p class="font-headline text-headline-lg text-on-surface">Overview Panel</p>
+          </div>
+        </div>
+
+        <!-- Top Bento Metric Row -->
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-lg">
+          <div class="bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg">
+            <div class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[18px] text-on-surface-muted">verified_user</span>
+              <span class="font-title text-title-md text-on-surface">Integrity Score</span>
+            </div>
+            <p class="font-display text-display-lg tabular-nums text-on-surface">99.7%</p>
+            <div class="h-6 w-full rounded-sm bg-canvas border border-border p-xs flex items-center gap-xs">
+              <div class="h-full w-3/4 rounded-sm bg-primary"></div>
+              <div class="h-full w-1/5 rounded-sm bg-mint"></div>
+              <div class="h-full flex-1 rounded-sm bg-border"></div>
+            </div>
+          </div>
+
+          <div class="bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg">
+            <div class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[18px] text-on-surface-muted">cloud_sync</span>
+              <span class="font-title text-title-md text-on-surface">Synced Objects</span>
+            </div>
+            <p class="font-display text-headline-lg tabular-nums text-on-surface">99.6%</p>
+          </div>
+
+          <div class="bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg">
+            <div class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[18px] text-tamper-red">gpp_maybe</span>
+              <span class="font-title text-title-md text-on-surface">Tamper &amp; Drift Alerts</span>
+            </div>
+            <p class="font-display text-display-lg tabular-nums text-on-surface">2 Modified</p>
+          </div>
+
+          <div class="bg-gradient-to-br from-mint to-mint-soft border border-border rounded-card p-2xl flex flex-col justify-between gap-lg text-on-mint">
+            <span class="font-title text-title-md">Continuous Watcher Active</span>
+            <p class="font-headline text-headline-md">Last scan verified 1,284 objects in 1.4s</p>
+          </div>
+        </div>
+
+        <!-- Monitored Objects Preview -->
+        <div class="bg-surface border border-border rounded-card p-xl flex flex-col gap-md">
+          <div class="flex items-center justify-between">
+            <span class="font-headline text-headline-md text-on-surface">Monitored Cloud Objects</span>
+          </div>
+          <div class="divide-y divide-border">
+            <div class="py-md px-sm bg-tamper-tint rounded-md flex items-center justify-between">
+              <div>
+                <div class="font-mono text-mono-sm text-on-surface">/security/iam-policy-prod.json</div>
+                <div class="font-body text-body-sm text-on-surface-muted">application/json • 18.4 KB</div>
+              </div>
+              <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-surface text-on-tamper-tint border border-tamper-red font-label text-label-sm">Tampered</span>
+            </div>
+            <div class="py-md px-sm bg-tamper-tint rounded-md flex items-center justify-between">
+              <div>
+                <div class="font-mono text-mono-sm text-on-surface">/treasury/swift-gateway-keys.pem</div>
+                <div class="font-body text-body-sm text-on-surface-muted">application/x-pem-file • 4.2 KB</div>
+              </div>
+              <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-surface text-on-tamper-tint border border-tamper-red font-label text-label-sm">Tampered</span>
+            </div>
+            <div class="py-md px-sm flex items-center justify-between">
+              <div>
+                <div class="font-mono text-mono-sm text-on-surface">/finance/q4-ledger.parquet</div>
+                <div class="font-body text-body-sm text-on-surface-muted">application/vnd.apache.parquet • 42.8 MB</div>
+              </div>
+              <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-drift-tint text-on-drift-tint font-label text-label-sm">Metadata Only</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      </div>
+    </div>
+
+    <!-- Subtle Dim Backdrop -->
+    <div aria-hidden="true" class="fixed inset-0 bg-primary/20 z-20 pointer-events-none"></div>
+
+    <!-- Right Slide-Over Panel (540px wide) -->
+    <aside aria-label="File Metadata Inspector &amp; Safe Rollback" class="relative z-30 ml-auto w-full sm:w-[540px] shrink-0 min-h-[1024px] bg-surface border-l border-border p-2xl flex flex-col justify-between gap-2xl" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-2xl">
+        <!-- 1. Slide-over Header -->
+        <header class="flex items-start justify-between gap-md pb-lg border-b border-border">
+          <div class="flex flex-col gap-sm min-w-0">
+            <p class="font-label text-label-sm uppercase text-on-surface-muted" data-design-text-token="label-sm">FILE METADATA INSPECTOR &amp; SAFE ROLLBACK</p>
+            <h1 class="font-mono text-mono-md text-on-surface break-all" data-design-text-token="mono-md">/security/iam-policy-prod.json</h1>
+            <div class="flex items-center gap-sm">
+              <span data-component-id="badge-tampered" data-component-type="badge" data-component-variant="error" role="status" class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-tamper-tint text-on-tamper-tint border border-tamper-red">
+                <span class="w-2 h-2 rounded-full bg-tamper-red" aria-hidden="true"></span>
+                <span class="font-label text-label-sm" data-design-text-token="label-sm">Tampered • Hash Mismatch</span>
+              </span>
+            </div>
+          </div>
+
+          <a href="../overview-panel/OverviewPanel.html" aria-label="Close inspector panel" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-surface border border-border text-on-surface hover:bg-surface-subtle transition-colors duration-state-change shrink-0">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+          </a>
+        </header>
+
+        <!-- 2. Side-by-Side Metadata & Hash Diff Cards -->
+        <section aria-label="Metadata and hash comparison" class="grid grid-cols-1 sm:grid-cols-2 gap-md items-stretch">
+          <!-- Left Card: Trusted Baseline -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface border border-border rounded-card p-lg flex flex-col justify-between gap-md h-full">
+            <div class="flex flex-col gap-md">
+              <header class="flex items-center justify-between gap-xs">
+                <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Trusted Baseline • v4</h2>
+              </header>
+
+              <dl class="flex flex-col gap-sm">
+                <div class="flex items-center justify-between gap-sm">
+                  <dt class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Size</dt>
+                  <dd class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">18.4 KB</dd>
+                </div>
+                <div class="flex items-center justify-between gap-sm">
+                  <dt class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Content-Type</dt>
+                  <dd class="font-mono text-mono-sm text-on-surface" data-design-text-token="mono-sm">application/json</dd>
+                </div>
+                <div class="flex items-center justify-between gap-sm">
+                  <dt class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Last Modified</dt>
+                  <dd class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">Dec 12 14:20 UTC</dd>
+                </div>
+                <div class="flex items-center justify-between gap-sm">
+                  <dt class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Algorithm</dt>
+                  <dd class="font-mono text-mono-sm text-on-surface" data-design-text-token="mono-sm">SHA-512</dd>
+                </div>
+              </dl>
+            </div>
+
+            <div class="pt-sm border-t border-border flex flex-col gap-xs">
+              <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Digest</span>
+              <div class="flex items-center justify-between gap-xs">
+                <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">9f86d081...7a2c1e</span>
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-mint text-on-mint">
+                  <span class="material-symbols-outlined text-[12px]" aria-hidden="true">check_circle</span>
+                  <span class="font-label text-label-sm" data-design-text-token="label-sm">Verified</span>
+                </span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Right Card: Live Cloud Object -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-tamper-tint border border-tamper-red rounded-card p-lg flex flex-col justify-between gap-md h-full">
+            <div class="flex flex-col gap-md">
+              <header class="flex items-center justify-between gap-xs">
+                <h2 class="font-title text-title-md text-on-tamper-tint" data-design-text-token="title-md">Live Cloud Object • Unverified</h2>
+              </header>
+
+              <dl class="flex flex-col gap-sm">
+                <div class="flex items-center justify-between gap-sm">
+                  <dt class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Size</dt>
+                  <dd class="flex items-center gap-xs">
+                    <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">19.1 KB</span>
+                    <span class="px-xs py-xs rounded-sm bg-surface border border-tamper-red font-mono text-mono-sm text-on-tamper-tint" data-design-text-token="mono-sm">+0.7 KB</span>
+                  </dd>
+                </div>
+                <div class="flex items-center justify-between gap-sm">
+                  <dt class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Content-Type</dt>
+                  <dd class="font-mono text-mono-sm text-on-surface" data-design-text-token="mono-sm">application/json</dd>
+                </div>
+                <div class="flex items-center justify-between gap-sm">
+                  <dt class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Last Modified</dt>
+                  <dd class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">Dec 12 19:42 UTC</dd>
+                </div>
+                <div class="flex items-center justify-between gap-sm">
+                  <dt class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Algorithm</dt>
+                  <dd class="font-mono text-mono-sm text-on-surface" data-design-text-token="mono-sm">SHA-512</dd>
+                </div>
+              </dl>
+            </div>
+
+            <div class="pt-sm border-t border-tamper-red/30 flex flex-col gap-xs">
+              <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Digest</span>
+              <div class="flex items-center justify-between gap-xs">
+                <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">e3b0c442...9b82a4</span>
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-surface text-on-tamper-tint border border-tamper-red">
+                  <span class="w-1.5 h-1.5 rounded-full bg-tamper-red" aria-hidden="true"></span>
+                  <span class="font-label text-label-sm" data-design-text-token="label-sm">Mismatch</span>
+                </span>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <!-- 3. Approved Version History Timeline List -->
+        <section aria-label="Approved Version History" class="flex flex-col gap-md">
+          <div class="flex items-center justify-between gap-sm">
+            <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Approved Version History</h2>
+          </div>
+
+          <ol class="flex flex-col gap-sm">
+            <!-- v4 -->
+            <li class="version-item rounded-lg border border-primary bg-surface p-md flex items-center justify-between gap-md" data-version="v4">
+              <div class="flex items-start gap-md min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full bg-mint border border-primary mt-1.5 shrink-0" aria-hidden="true"></span>
+                <div class="flex flex-col gap-xs min-w-0">
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">v4 (Trusted Baseline)</div>
+                  <div class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Approved by admin@company.com • Dec 12, 14:20 UTC • SHA-512 verified</div>
+                </div>
+              </div>
+              <button type="button" data-version-btn="v4" class="version-select-btn shrink-0 px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-sm transition-colors duration-state-change">
+                <span data-design-text-token="label-sm">Selected</span>
+              </button>
+            </li>
+
+            <!-- v3 -->
+            <li class="version-item rounded-lg border border-border bg-surface p-md flex items-center justify-between gap-md" data-version="v3">
+              <div class="flex items-start gap-md min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full bg-border-strong mt-1.5 shrink-0" aria-hidden="true"></span>
+                <div class="flex flex-col gap-xs min-w-0">
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">v3 (Historical Archive)</div>
+                  <div class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Approved by secops@company.com • Dec 10, 09:15 UTC • SHA-512 verified</div>
+                </div>
+              </div>
+              <button type="button" data-version-btn="v3" class="version-select-btn shrink-0 px-md py-xs rounded-full bg-surface text-on-surface border border-border-strong hover:bg-surface-subtle font-label text-label-sm transition-colors duration-state-change">
+                <span data-design-text-token="label-sm">Select</span>
+              </button>
+            </li>
+
+            <!-- v2 -->
+            <li class="version-item rounded-lg border border-border bg-surface p-md flex items-center justify-between gap-md" data-version="v2">
+              <div class="flex items-start gap-md min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full bg-border-strong mt-1.5 shrink-0" aria-hidden="true"></span>
+                <div class="flex flex-col gap-xs min-w-0">
+                  <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">v2 (Initial Baseline)</div>
+                  <div class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Approved by admin@company.com • Dec 01, 11:00 UTC • SHA-256 verified</div>
+                </div>
+              </div>
+              <button type="button" data-version-btn="v2" class="version-select-btn shrink-0 px-md py-xs rounded-full bg-surface text-on-surface border border-border-strong hover:bg-surface-subtle font-label text-label-sm transition-colors duration-state-change">
+                <span data-design-text-token="label-sm">Select</span>
+              </button>
+            </li>
+          </ol>
+        </section>
+      </div>
+
+      <!-- 4. Transactional Rollback Verification Box -->
+      <section aria-label="Transactional Rollback Verification" class="bg-surface-subtle border border-border rounded-card p-xl flex flex-col gap-lg">
+        <div class="flex flex-col gap-md">
+          <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Transactional Rollback Verification</h2>
+
+          <ul class="flex flex-col gap-sm">
+            <li class="flex items-start gap-sm">
+              <span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-mint text-on-mint shrink-0 mt-0.5" aria-hidden="true">
+                <span class="material-symbols-outlined text-[14px]">check</span>
+              </span>
+              <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Backup object integrity verified against stored SHA-512 digest</span>
+            </li>
+            <li class="flex items-start gap-sm">
+              <span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-mint text-on-mint shrink-0 mt-0.5" aria-hidden="true">
+                <span class="material-symbols-outlined text-[14px]">check</span>
+              </span>
+              <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">No newer approved baseline overwritten (Version lock check passed)</span>
+            </li>
+            <li class="flex items-start gap-sm">
+              <span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-mint text-on-mint shrink-0 mt-0.5" aria-hidden="true">
+                <span class="material-symbols-outlined text-[14px]">check</span>
+              </span>
+              <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Post-restore live hash re-verification &amp; immutable audit log enabled</span>
+            </li>
+          </ul>
+        </div>
+
+        <button id="execute-rollback-btn" type="button" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="w-full inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-primary text-on-primary hover:opacity-90 transition-opacity duration-state-change">
+          <span id="execute-rollback-label" class="font-label text-label-lg" data-design-text-token="label-lg">Execute Verified Rollback to v4</span>
+        </button>
+      </section>
+    </aside>
+  </div>
+
+  <script>
+    (function () {
+      const items = document.querySelectorAll('.version-item');
+      const buttons = document.querySelectorAll('.version-select-btn');
+      const rollbackLabel = document.getElementById('execute-rollback-label');
+      const rollbackBtn = document.getElementById('execute-rollback-btn');
+      let selectedVersion = 'v4';
+
+      buttons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedVersion = btn.getAttribute('data-version-btn') || 'v4';
+          items.forEach((item) => {
+            const isSelected = item.getAttribute('data-version') === selectedVersion;
+            item.classList.toggle('border-primary', isSelected);
+            item.classList.toggle('border-border', !isSelected);
+          });
+          buttons.forEach((b) => {
+            const isSelected = b.getAttribute('data-version-btn') === selectedVersion;
+            b.classList.toggle('bg-primary', isSelected);
+            b.classList.toggle('text-on-primary', isSelected);
+            b.classList.toggle('bg-surface', !isSelected);
+            b.classList.toggle('text-on-surface', !isSelected);
+            b.classList.toggle('border', !isSelected);
+            b.classList.toggle('border-border-strong', !isSelected);
+            const span = b.querySelector('span');
+            if (span) span.textContent = isSelected ? 'Selected' : 'Select';
+          });
+          if (rollbackLabel) {
+            rollbackLabel.textContent = 'Execute Verified Rollback to ' + selectedVersion;
+          }
+        });
+      });
+
+      if (rollbackBtn && rollbackLabel) {
+        rollbackBtn.addEventListener('click', () => {
+          rollbackLabel.textContent = 'Rollback to ' + selectedVersion + ' Verified & Logged';
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

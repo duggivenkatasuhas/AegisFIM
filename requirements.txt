@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+jinja2
+python-multipart
+boto3
+apscheduler
+python-dotenv
+argon2-cffi
+pytest
+httpx

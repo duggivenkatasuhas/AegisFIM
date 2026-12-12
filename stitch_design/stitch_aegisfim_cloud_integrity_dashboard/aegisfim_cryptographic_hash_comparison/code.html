@@ -1,0 +1,456 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AegisFIM — Cryptographic Hash Comparison</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#F3F4F6',
+        'canvas-alt': '#EDEDED',
+        'surface': '#FFFFFF',
+        'on-surface': '#000000',
+        'on-surface-muted': '#5C6370',
+        'surface-subtle': '#F9FAFB',
+        'primary': '#000000',
+        'on-primary': '#FFFFFF',
+        'mint': '#76FB91',
+        'on-mint': '#002109',
+        'mint-soft': '#C6FFC8',
+        'border': '#E5E7EB',
+        'border-strong': '#D1D5DB',
+        'tamper-red': '#EF4444',
+        'tamper-tint': '#FEF2F2',
+        'on-tamper-tint': '#991B1B',
+        'drift-amber': '#F59E0B',
+        'drift-tint': '#FFFBEB',
+        'on-drift-tint': '#92400E',
+        'verified-dot': '#10B981',
+        'verified-tint': '#ECFDF5',
+        'on-verified-tint': '#065F46',
+        'missing-gray': '#9CA3AF',
+        'missing-tint': '#F3F4F6',
+        'on-missing-tint': '#374151',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'md': '10px',
+        'lg': '14px',
+        'card': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"Outfit"', 'sans-serif'],
+        'headline': ['"Outfit"', 'sans-serif'],
+        'title': ['"Outfit"', 'sans-serif'],
+        'body': ['"Outfit"', 'sans-serif'],
+        'label': ['"Outfit"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '44px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'display-lg-mobile': ['32px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.06em', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] {
+      display: none !important;
+    }
+  </style>
+</head>
+<body class="bg-canvas text-on-surface font-body antialiased">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Top Horizontal Navigation Bar -->
+    <header class="bg-surface border-b border-border sticky top-0 z-30">
+      <div class="max-w-[1440px] mx-auto px-xl py-md flex items-center justify-between gap-md">
+        <!-- Left: Emblem + Wordmark -->
+        <a href="../overview-panel/OverviewPanel.html" class="flex items-center gap-sm shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary rounded-md">
+          <span class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary text-on-primary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 2L4 6.5V12.5C4 17.5 7.4 21.8 12 23C16.6 21.8 20 17.5 20 12.5V6.5L12 2Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path>
+              <path d="M9 12L11 14L15.5 9.5" stroke="#76FB91" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </span>
+          <span class="font-headline text-headline-md text-on-surface tracking-tight whitespace-nowrap" data-design-text-token="headline-md">AegisFIM</span>
+        </a>
+
+        <!-- Center: Navigation Tabs -->
+        <nav aria-label="Primary" class="hidden lg:flex items-center gap-xs shrink-0">
+          <a href="../overview-panel/OverviewPanel.html" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change" data-design-text-token="label-lg">Overview</a>
+          <a href="../malware-scan/MalwareScan.html" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change" data-design-text-token="label-lg">Malware Scan</a>
+          <a href="../hash-comparison/HashComparison.html" aria-current="page" class="px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-lg whitespace-nowrap transition-opacity duration-state-change" data-design-text-token="label-lg">Hash Comparison</a>
+          <a href="../version-vault/VersionVault.html" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change" data-design-text-token="label-lg">Version Vault</a>
+          <a href="../audit-log/AuditLog.html" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change" data-design-text-token="label-lg">Tamper-Evident Audit Log</a>
+          <a href="../settings/Settings.html" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change" data-design-text-token="label-lg">Settings</a>
+        </nav>
+
+        <!-- Right: Search, Notification Bell, Storage Connection Pill -->
+        <div class="flex items-center gap-sm shrink-0 min-w-0">
+          <label class="relative hidden md:flex items-center min-w-0">
+            <span class="sr-only">Search object path or SHA digest</span>
+            <span class="material-symbols-outlined text-[16px] text-on-surface-muted absolute left-md pointer-events-none" aria-hidden="true">search</span>
+            <input type="search" placeholder="Search object path or SHA digest..." class="w-32 xl:w-44 pl-2xl pr-sm py-xs rounded-full bg-canvas border border-border font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:ring-0">
+          </label>
+
+          <button type="button" aria-label="Notifications: 2 tamper alerts" class="relative inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface border border-border text-on-surface hover:bg-surface-subtle transition-colors duration-state-change shrink-0" data-component-id="button-icon" data-component-type="button" data-component-variant="icon">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">notifications</span>
+            <span data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" aria-hidden="true" class="w-2 h-2 rounded-full bg-tamper-red absolute top-1.5 right-1.5"></span>
+          </button>
+
+          <div class="hidden xl:inline-flex items-center gap-xs px-md py-xs rounded-full bg-surface-subtle border border-border shrink-0">
+            <span class="w-2 h-2 rounded-full bg-verified-dot shrink-0" aria-hidden="true"></span>
+            <span class="font-mono text-mono-sm text-on-surface whitespace-nowrap" data-design-text-token="mono-sm">prod-finance-vault • Live</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 w-full max-w-[1440px] mx-auto px-2xl py-2xl flex flex-col gap-xl">
+      <!-- Page Header -->
+      <section class="flex flex-col gap-xs">
+        <p class="font-label text-label-sm uppercase text-on-surface-muted" data-design-text-token="label-sm">CRYPTOGRAPHIC INTEGRITY &amp; DIGEST VERIFICATION</p>
+        <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Cryptographic Hash Comparison</h1>
+      </section>
+
+      <!-- 1. Top Selector & Quick Checksum Bar -->
+      <section aria-label="Object selector and comparison mode" class="bg-surface border border-border rounded-card p-xl flex flex-col lg:flex-row lg:items-center justify-between gap-lg">
+        <!-- Left Dropdown: Select Cloud Object -->
+        <div class="flex flex-col gap-xs min-w-0 lg:w-80">
+          <label for="cloud-object-select" class="font-label text-label-sm uppercase text-on-surface-muted" data-design-text-token="label-sm">Select Cloud Object</label>
+          <select id="cloud-object-select" class="w-full pl-md pr-2xl py-sm rounded-full bg-canvas border border-border font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0">
+            <option value="iam-policy">/security/iam-policy-prod.json • 18.4 KB</option>
+            <option value="swift-keys">/treasury/swift-gateway-keys.pem • 4.2 KB</option>
+            <option value="q4-ledger">/finance/q4-ledger.parquet • 42.8 MB</option>
+            <option value="wire-rules">/compliance/wire-transfer-rules.yaml • 9.6 KB</option>
+          </select>
+        </div>
+
+        <!-- Middle Comparison Mode Toggle Pills -->
+        <div class="flex flex-wrap items-center gap-xs" role="tablist" aria-label="Comparison mode">
+          <button type="button" role="tab" aria-selected="true" class="mode-pill px-md py-sm rounded-full bg-primary text-on-primary font-label text-label-sm whitespace-nowrap transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Baseline vs Live</span>
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="mode-pill px-md py-sm rounded-full bg-canvas text-on-surface-muted hover:text-on-surface font-label text-label-sm whitespace-nowrap transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Version vs Version</span>
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="mode-pill px-md py-sm rounded-full bg-canvas text-on-surface-muted hover:text-on-surface font-label text-label-sm whitespace-nowrap transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Multi-Algorithm Benchmark</span>
+          </button>
+        </div>
+
+        <!-- Right Action Button -->
+        <button id="compute-all-btn" type="button" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-primary text-on-primary hover:opacity-90 transition-opacity duration-state-change shrink-0">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">calculate</span>
+          <span id="compute-all-label" class="font-label text-label-lg" data-design-text-token="label-lg">Compute &amp; Compare All</span>
+        </button>
+      </section>
+
+      <!-- 2. Side-by-Side Cryptographic Digest Diff Cards -->
+      <section aria-label="Side-by-side cryptographic digest comparison" class="relative flex flex-col gap-md">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-2xl items-stretch">
+          <!-- Left Card: Trusted Baseline • v4 -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg h-full">
+            <div class="flex flex-col gap-md">
+              <header class="flex flex-wrap items-center justify-between gap-sm">
+                <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Trusted Baseline • v4</h2>
+                <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-mint text-on-mint">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">verified</span>
+                  <span class="font-label text-label-sm" data-design-text-token="label-sm">TRUSTED REFERENCE</span>
+                </span>
+              </header>
+
+              <p class="font-mono text-mono-sm tabular-nums text-on-surface-muted" data-design-text-token="mono-sm">
+                Algorithm: SHA-512 • Timestamp: Dec 12, 14:20 UTC • Size: 18,432 bytes
+              </p>
+            </div>
+
+            <div class="bg-canvas border border-border rounded-lg p-lg flex flex-col gap-sm">
+              <div class="flex items-center justify-between gap-sm">
+                <span class="font-label text-label-sm uppercase text-on-surface-muted" data-design-text-token="label-sm">SHA-512 Digest</span>
+                <button type="button" id="copy-baseline-btn" aria-label="Copy baseline SHA-512 digest" class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-surface border border-border text-on-surface hover:bg-surface-subtle transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">content_copy</span>
+                  <span class="font-label text-label-sm" data-design-text-token="label-sm">Copy</span>
+                </button>
+              </div>
+              <p class="font-mono text-mono-sm tabular-nums text-on-surface break-all leading-relaxed" data-design-text-token="mono-sm">
+                9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08b7e91c4f3d2a8e1960c7b4f18e2a39d0c4a1e8f7b29c14d3e8f0a21c7a2c1e
+              </p>
+            </div>
+          </article>
+
+          <!-- Right Card: Live Storage Object • Current -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface border border-tamper-red rounded-card p-2xl flex flex-col justify-between gap-lg h-full">
+            <div class="flex flex-col gap-md">
+              <header class="flex flex-wrap items-center justify-between gap-sm">
+                <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Live Storage Object • Current</h2>
+                <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-tamper-tint text-on-tamper-tint border border-tamper-red">
+                  <span class="w-2 h-2 rounded-full bg-tamper-red" aria-hidden="true"></span>
+                  <span class="font-label text-label-sm" data-design-text-token="label-sm">HASH MISMATCH • TAMPERED</span>
+                </span>
+              </header>
+
+              <p class="font-mono text-mono-sm tabular-nums text-on-surface-muted text-balance" data-design-text-token="mono-sm">
+                Algorithm: SHA-512 • Timestamp: Dec 12, 19:42 UTC • Size: 19,148 bytes <span class="text-on-tamper-tint">(+716 B)</span>
+              </p>
+            </div>
+
+            <div class="bg-tamper-tint border border-tamper-red rounded-lg p-lg flex flex-col gap-sm">
+              <div class="flex items-center justify-between gap-sm">
+                <span class="font-label text-label-sm uppercase text-on-tamper-tint" data-design-text-token="label-sm">Live SHA-512 Digest (Differing Characters Highlighted)</span>
+              </div>
+              <p class="font-mono text-mono-sm tabular-nums break-all leading-relaxed text-on-tamper-tint" data-design-text-token="mono-sm">
+                <span class="bg-surface px-xs rounded-sm border border-tamper-red">e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855</span><span class="px-xs">cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce</span><span class="bg-surface px-xs rounded-sm border border-tamper-red">9b82a4</span>
+              </p>
+            </div>
+          </article>
+        </div>
+
+        <!-- Center Floating Comparison Badge -->
+        <div class="flex justify-center lg:absolute lg:left-1/2 lg:top-0 lg:-translate-x-1/2 lg:-translate-y-1/2 lg:z-10">
+          <div class="inline-flex items-center gap-sm px-lg py-sm rounded-full bg-primary text-on-primary ring-4 ring-canvas">
+            <span class="w-2 h-2 rounded-full bg-tamper-red shrink-0" aria-hidden="true"></span>
+            <span class="font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">0% Digest Match • Avalanche Effect Confirmed</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Bottom Bento Row (60% / 40% split) -->
+      <section class="grid grid-cols-1 lg:grid-cols-5 gap-lg items-stretch">
+        <!-- Left Card (60% width = 3 cols): Multi-Algorithm Performance & Security Comparison -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="lg:col-span-3 bg-surface border border-border rounded-card p-2xl flex flex-col gap-lg h-full">
+          <header class="flex items-center justify-between gap-sm">
+            <div class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[20px] text-on-surface-muted" aria-hidden="true">speed</span>
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Multi-Algorithm Performance &amp; Security Comparison</h2>
+            </div>
+          </header>
+
+          <div data-component-id="table-standard" data-component-type="table" data-component-variant="standard" class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-border text-on-surface-muted">
+                  <th scope="col" class="py-md pr-sm font-label text-label-sm uppercase">
+                    <span data-design-text-token="label-sm">Algorithm</span>
+                  </th>
+                  <th scope="col" class="py-md px-xs font-label text-label-sm uppercase">
+                    <span data-design-text-token="label-sm">Output Size</span>
+                  </th>
+                  <th scope="col" class="py-md px-xs font-label text-label-sm uppercase">
+                    <span data-design-text-token="label-sm">Live Digest</span>
+                  </th>
+                  <th scope="col" class="py-md px-xs font-label text-label-sm uppercase">
+                    <span data-design-text-token="label-sm">Compute Time</span>
+                  </th>
+                  <th scope="col" class="py-md pl-xs font-label text-label-sm uppercase text-right">
+                    <span data-design-text-token="label-sm">Collision Resistance</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-border">
+                <tr>
+                  <td class="py-md pr-sm whitespace-nowrap">
+                    <span class="font-mono text-mono-sm text-on-surface" data-design-text-token="mono-sm">SHA-256</span>
+                  </td>
+                  <td class="py-md px-xs whitespace-nowrap">
+                    <span class="font-mono text-mono-sm tabular-nums text-on-surface-muted" data-design-text-token="mono-sm">256-bit</span>
+                  </td>
+                  <td class="py-md px-xs whitespace-nowrap">
+                    <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">a7ffc6f8...4f12c9</span>
+                  </td>
+                  <td class="py-md px-xs whitespace-nowrap">
+                    <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">1.2 ms</span>
+                  </td>
+                  <td class="py-md pl-xs text-right whitespace-nowrap">
+                    <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Strong (128-bit)</span>
+                  </td>
+                </tr>
+
+                <tr class="bg-mint/20">
+                  <td class="py-md pr-sm whitespace-nowrap">
+                    <div class="inline-flex items-center gap-xs">
+                      <span class="font-mono text-mono-sm text-on-surface" data-design-text-token="mono-sm">SHA-512</span>
+                      <span class="inline-flex items-center px-sm py-xs rounded-full bg-mint text-on-mint font-label text-label-sm" data-design-text-token="label-sm">Active Policy</span>
+                    </div>
+                  </td>
+                  <td class="py-md px-xs whitespace-nowrap">
+                    <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">512-bit</span>
+                  </td>
+                  <td class="py-md px-xs whitespace-nowrap">
+                    <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">e3b0c442...9b82a4</span>
+                  </td>
+                  <td class="py-md px-xs whitespace-nowrap">
+                    <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">0.9 ms</span>
+                  </td>
+                  <td class="py-md pl-xs text-right whitespace-nowrap">
+                    <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Maximum (256-bit)</span>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td class="py-md pr-sm whitespace-nowrap">
+                    <span class="font-mono text-mono-sm text-on-surface" data-design-text-token="mono-sm">BLAKE2b</span>
+                  </td>
+                  <td class="py-md px-xs whitespace-nowrap">
+                    <span class="font-mono text-mono-sm tabular-nums text-on-surface-muted" data-design-text-token="mono-sm">512-bit</span>
+                  </td>
+                  <td class="py-md px-xs whitespace-nowrap">
+                    <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">786a02f7...81c04d</span>
+                  </td>
+                  <td class="py-md px-xs whitespace-nowrap">
+                    <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">0.6 ms</span>
+                  </td>
+                  <td class="py-md pl-xs text-right whitespace-nowrap">
+                    <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Maximum (256-bit)</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <!-- Right Card (40% width = 2 cols): Manual Checksum Verifier -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="lg:col-span-2 bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg h-full">
+          <div class="flex flex-col gap-md">
+            <header class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[20px] text-on-surface-muted" aria-hidden="true">fact_check</span>
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Manual Checksum Verifier</h2>
+            </header>
+
+            <label class="flex flex-col gap-xs">
+              <span class="sr-only">Paste external expected SHA-256 or SHA-512 hash</span>
+              <textarea id="manual-hash-input" rows="3" placeholder="Paste external expected SHA-256 or SHA-512 hash..." class="w-full rounded-lg bg-canvas border border-border p-md font-mono text-mono-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:ring-0 resize-none">e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce9b82a4</textarea>
+            </label>
+
+            <button id="verify-manual-btn" type="button" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="w-full inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-primary text-on-primary hover:opacity-90 transition-opacity duration-state-change">
+              <span class="font-label text-label-lg" data-design-text-token="label-lg">Verify Against Live Object</span>
+            </button>
+          </div>
+
+          <!-- Result Box in soft mint green (#76FB91/20) -->
+          <div id="verify-result-box" role="status" class="rounded-lg bg-mint/20 border border-mint p-md flex items-center gap-md">
+            <span class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-mint text-on-mint shrink-0" aria-hidden="true">
+              <span class="material-symbols-outlined text-[18px]">check</span>
+            </span>
+            <div class="flex flex-col">
+              <span id="verify-result-title" class="font-title text-title-md text-on-mint" data-design-text-token="title-md">Exact Cryptographic Match Confirmed</span>
+              <span id="verify-result-sub" class="font-mono text-mono-sm text-on-mint" data-design-text-token="mono-sm">Matches live SHA-512 digest</span>
+            </div>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const modePills = document.querySelectorAll('.mode-pill');
+      modePills.forEach((pill) => {
+        pill.addEventListener('click', () => {
+          modePills.forEach((btn) => {
+            const isActive = btn === pill;
+            btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+            btn.classList.toggle('bg-primary', isActive);
+            btn.classList.toggle('text-on-primary', isActive);
+            btn.classList.toggle('bg-canvas', !isActive);
+            btn.classList.toggle('text-on-surface-muted', !isActive);
+          });
+        });
+      });
+
+      const copyBtn = document.getElementById('copy-baseline-btn');
+      if (copyBtn) {
+        copyBtn.addEventListener('click', () => {
+          const baseline = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08b7e91c4f3d2a8e1960c7b4f18e2a39d0c4a1e8f7b29c14d3e8f0a21c7a2c1e';
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(baseline).catch(() => {});
+          }
+          const label = copyBtn.querySelector('span:last-child');
+          if (label) {
+            label.textContent = 'Copied';
+            setTimeout(() => { label.textContent = 'Copy'; }, 1200);
+          }
+        });
+      }
+
+      const computeBtn = document.getElementById('compute-all-btn');
+      const computeLabel = document.getElementById('compute-all-label');
+      if (computeBtn && computeLabel) {
+        computeBtn.addEventListener('click', () => {
+          computeLabel.textContent = 'Computed 3 Digests (2.7 ms)';
+        });
+      }
+
+      const verifyBtn = document.getElementById('verify-manual-btn');
+      const hashInput = document.getElementById('manual-hash-input');
+      const resultTitle = document.getElementById('verify-result-title');
+      const resultSub = document.getElementById('verify-result-sub');
+      const liveSha512 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce9b82a4';
+      if (verifyBtn && hashInput && resultTitle && resultSub) {
+        verifyBtn.addEventListener('click', () => {
+          const val = hashInput.value.trim().toLowerCase();
+          if (val === liveSha512) {
+            resultTitle.textContent = 'Exact Cryptographic Match Confirmed';
+            resultSub.textContent = 'Matches live SHA-512 digest';
+          } else {
+            resultTitle.textContent = 'Digest Mismatch Against Live Object';
+            resultSub.textContent = 'Pasted hash does not match live SHA-512';
+          }
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

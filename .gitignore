@@ -1,0 +1,25 @@
+# Python virtual environment
+.venv/
+
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment variables & secrets
+.env
+
+# SQLite databases
+*.db
+*.db-journal
+*.db-wal
+
+# Test & coverage artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+
+local_cloud_bucket/
+.aegis_vault/
+.quarantine/
+spoofed_invoice.pdf

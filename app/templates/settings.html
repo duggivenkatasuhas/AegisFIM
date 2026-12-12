@@ -1,0 +1,476 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AegisFIM — Crypto &amp; Storage Settings</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#F3F4F6',
+        'canvas-alt': '#EDEDED',
+        'surface': '#FFFFFF',
+        'on-surface': '#000000',
+        'on-surface-muted': '#5C6370',
+        'surface-subtle': '#F9FAFB',
+        'primary': '#000000',
+        'on-primary': '#FFFFFF',
+        'mint': '#76FB91',
+        'on-mint': '#002109',
+        'mint-soft': '#C6FFC8',
+        'border': '#E5E7EB',
+        'border-strong': '#D1D5DB',
+        'tamper-red': '#EF4444',
+        'tamper-tint': '#FEF2F2',
+        'on-tamper-tint': '#991B1B',
+        'drift-amber': '#F59E0B',
+        'drift-tint': '#FFFBEB',
+        'on-drift-tint': '#92400E',
+        'verified-dot': '#10B981',
+        'verified-tint': '#ECFDF5',
+        'on-verified-tint': '#065F46',
+        'missing-gray': '#9CA3AF',
+        'missing-tint': '#F3F4F6',
+        'on-missing-tint': '#374151',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'md': '10px',
+        'lg': '14px',
+        'card': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"Outfit"', 'sans-serif'],
+        'headline': ['"Outfit"', 'sans-serif'],
+        'title': ['"Outfit"', 'sans-serif'],
+        'body': ['"Outfit"', 'sans-serif'],
+        'label': ['"Outfit"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '44px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'display-lg-mobile': ['32px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.06em', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] {
+      display: none !important;
+    }
+  </style>
+</head>
+<body class="bg-canvas text-on-surface font-body antialiased">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Top Horizontal Navigation Bar -->
+    <header class="bg-surface border-b border-border sticky top-0 z-30">
+      <div class="max-w-[1440px] mx-auto px-xl py-md flex items-center justify-between gap-md">
+        <!-- Left: Emblem + Wordmark -->
+        <a href="/" class="flex items-center gap-sm shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary rounded-md">
+          <span class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary text-on-primary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 2L4 6.5V12.5C4 17.5 7.4 21.8 12 23C16.6 21.8 20 17.5 20 12.5V6.5L12 2Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path>
+              <path d="M9 12L11 14L15.5 9.5" stroke="#76FB91" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </span>
+          <span class="font-headline text-headline-md text-on-surface tracking-tight whitespace-nowrap" data-design-text-token="headline-md">AegisFIM</span>
+        </a>
+
+        <!-- Center: Navigation Tabs -->
+        <nav aria-label="Primary" class="hidden lg:flex items-center gap-xs shrink-0">
+          <a href="/" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change" data-design-text-token="label-lg">Overview</a>
+          <a href="/malware" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change" data-design-text-token="label-lg">Malware Scan</a>
+          <a href="/hash-compare" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change" data-design-text-token="label-lg">Hash Comparison</a>
+          <a href="/vault" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change" data-design-text-token="label-lg">Version Vault</a>
+          <a href="/audit" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change" data-design-text-token="label-lg">Tamper-Evident Audit Log</a>
+          <a href="/settings" aria-current="page" class="px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-lg whitespace-nowrap transition-opacity duration-state-change" data-design-text-token="label-lg">Settings</a>
+        </nav>
+
+        <!-- Right: Search, Notification Bell, Storage Connection Pill -->
+        <div class="flex items-center gap-sm shrink-0 min-w-0">
+          <label class="relative hidden md:flex items-center min-w-0">
+            <span class="sr-only">Search object path or SHA digest</span>
+            <span class="material-symbols-outlined text-[16px] text-on-surface-muted absolute left-md pointer-events-none" aria-hidden="true">search</span>
+            <input type="search" placeholder="Search object path or SHA digest..." class="w-32 xl:w-44 pl-2xl pr-sm py-xs rounded-full bg-canvas border border-border font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:ring-0">
+          </label>
+
+          <button type="button" aria-label="Notifications: 2 tamper alerts" class="relative inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface border border-border text-on-surface hover:bg-surface-subtle transition-colors duration-state-change shrink-0" data-component-id="button-icon" data-component-type="button" data-component-variant="icon">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">notifications</span>
+            <span data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" aria-hidden="true" class="w-2 h-2 rounded-full bg-tamper-red absolute top-1.5 right-1.5"></span>
+          </button>
+
+          <div class="hidden xl:inline-flex items-center gap-xs px-md py-xs rounded-full bg-surface-subtle border border-border shrink-0">
+            <span class="w-2 h-2 rounded-full bg-verified-dot shrink-0" aria-hidden="true"></span>
+            <span class="font-mono text-mono-sm text-on-surface whitespace-nowrap" data-design-text-token="mono-sm">prod-finance-vault • Live</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 w-full max-w-[1440px] mx-auto px-2xl py-2xl flex flex-col gap-xl">
+      <!-- Page Header -->
+      <section class="flex flex-col gap-xs">
+        <p class="font-label text-label-sm uppercase text-on-surface-muted" data-design-text-token="label-sm">ENGINE, STORAGE &amp; CRYPTOGRAPHIC POLICY</p>
+        <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Crypto &amp; Storage Settings</h1>
+      </section>
+
+      <!-- 2-Column Grid of Crisp White Rounded Cards -->
+      <section class="grid grid-cols-1 lg:grid-cols-2 gap-lg items-stretch">
+        <!-- Card 1: Cloud Object Storage Connection -->
+        <article data-component-id="card-settings-storage" data-component-type="card" data-component-variant="elevated" class="bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg h-full">
+          <div class="flex flex-col gap-lg">
+            <header class="flex items-center justify-between gap-sm">
+              <div class="flex items-center gap-sm">
+                <span class="material-symbols-outlined text-[20px] text-on-surface-muted" aria-hidden="true">cloud_done</span>
+                <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Cloud Object Storage Connection</h2>
+              </div>
+            </header>
+
+            <!-- Provider Toggle Pills -->
+            <div class="flex flex-wrap items-center gap-xs" role="tablist" aria-label="Storage provider">
+              <button type="button" role="tab" data-backend="local" aria-selected="{{ 'true' if config.STORAGE_BACKEND == 'local' else 'false' }}" class="provider-pill px-md py-xs rounded-full {% if config.STORAGE_BACKEND == 'local' %}bg-primary text-on-primary{% else %}bg-canvas text-on-surface-muted hover:text-on-surface{% endif %} font-label text-label-sm transition-colors duration-state-change">
+                <span data-design-text-token="label-sm">Local Zero-Install</span>
+              </button>
+              <button type="button" role="tab" data-backend="minio" aria-selected="{{ 'true' if config.STORAGE_BACKEND == 'minio' else 'false' }}" class="provider-pill px-md py-xs rounded-full {% if config.STORAGE_BACKEND == 'minio' %}bg-primary text-on-primary{% else %}bg-canvas text-on-surface-muted hover:text-on-surface{% endif %} font-label text-label-sm transition-colors duration-state-change">
+                <span data-design-text-token="label-sm">Local MinIO</span>
+              </button>
+              <button type="button" role="tab" data-backend="s3" aria-selected="{{ 'true' if config.STORAGE_BACKEND == 's3' else 'false' }}" class="provider-pill px-md py-xs rounded-full {% if config.STORAGE_BACKEND == 's3' %}bg-primary text-on-primary{% else %}bg-canvas text-on-surface-muted hover:text-on-surface{% endif %} font-label text-label-sm transition-colors duration-state-change">
+                <span data-design-text-token="label-sm">AWS S3</span>
+              </button>
+            </div>
+
+            <!-- Input Fields -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-md">
+              <label class="flex flex-col gap-xs sm:col-span-2">
+                <span class="font-label text-label-sm uppercase text-on-surface-muted" data-design-text-token="label-sm">Endpoint URL (S3 / MinIO)</span>
+                <input id="setting-endpoint-url" type="url" value="{{ config.S3_ENDPOINT_URL }}" class="w-full px-md py-sm rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0">
+              </label>
+
+              <label class="flex flex-col gap-xs">
+                <span class="font-label text-label-sm uppercase text-on-surface-muted" data-design-text-token="label-sm">Monitored Bucket</span>
+                <input id="setting-bucket-name" type="text" value="{{ config.S3_BUCKET_NAME }}" class="w-full px-md py-sm rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0">
+              </label>
+
+              <label class="flex flex-col gap-xs">
+                <span class="font-label text-label-sm uppercase text-on-surface-muted" data-design-text-token="label-sm">Recovery Vault Directory</span>
+                <input id="setting-vault-dir" type="text" value="{{ config.LOCAL_VAULT_DIR }}" class="w-full px-md py-sm rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0">
+              </label>
+            </div>
+          </div>
+
+          <footer class="pt-md border-t border-border flex flex-wrap items-center justify-between gap-md">
+            <span id="conn-status-badge" class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-mint text-on-mint">
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check_circle</span>
+              <span class="font-label text-label-sm" data-design-text-token="label-sm">Active Backend: {{ config.STORAGE_BACKEND|upper }}</span>
+            </span>
+
+            <button id="test-conn-btn" type="button" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" class="inline-flex items-center justify-center gap-sm px-lg py-xs rounded-full bg-surface text-on-surface border border-border-strong hover:bg-surface-subtle transition-colors duration-state-change">
+              <span id="test-conn-label" class="font-label text-label-lg" data-design-text-token="label-lg">Test Connection</span>
+            </button>
+          </footer>
+        </article>
+
+        <!-- Card 2: Cryptographic Hashing Policy -->
+        <article data-component-id="card-settings-crypto" data-component-type="card" data-component-variant="elevated" class="bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg h-full">
+          <div class="flex flex-col gap-lg">
+            <header class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[20px] text-on-surface-muted" aria-hidden="true">key</span>
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Cryptographic Hashing Policy</h2>
+            </header>
+
+            <!-- Default Algorithm Selector Cards -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-md">
+              <button type="button" data-algo="sha512" class="algo-card text-left rounded-lg {% if config.DEFAULT_HASH_ALGORITHM == 'sha512' %}border-2 border-mint bg-mint/20{% else %}border border-border bg-surface hover:bg-surface-subtle{% endif %} p-md flex flex-col gap-xs transition-colors duration-state-change">
+                <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">SHA-512</span>
+                <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">512-bit NIST High-Sec</span>
+              </button>
+
+              <button type="button" data-algo="sha256" class="algo-card text-left rounded-lg {% if config.DEFAULT_HASH_ALGORITHM == 'sha256' %}border-2 border-mint bg-mint/20{% else %}border border-border bg-surface hover:bg-surface-subtle{% endif %} p-md flex flex-col gap-xs transition-colors duration-state-change">
+                <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">SHA-256</span>
+                <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">256-bit Standard</span>
+              </button>
+
+              <button type="button" data-algo="blake2b" class="algo-card text-left rounded-lg {% if config.DEFAULT_HASH_ALGORITHM == 'blake2b' %}border-2 border-mint bg-mint/20{% else %}border border-border bg-surface hover:bg-surface-subtle{% endif %} p-md flex flex-col gap-xs transition-colors duration-state-change">
+                <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">BLAKE2b</span>
+                <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">512-bit High-Speed</span>
+              </button>
+            </div>
+
+            <!-- Streaming Chunk Size Selector -->
+            <label class="flex flex-col gap-xs">
+              <span class="font-label text-label-sm uppercase text-on-surface-muted" data-design-text-token="label-sm">Streaming Chunk Size</span>
+              <select id="setting-chunk-size" class="w-full px-md py-sm rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0">
+                <option value="65536" {% if config.CHUNK_SIZE == 65536 %}selected{% endif %}>64 KB (65536 B)</option>
+                <option value="262144" {% if config.CHUNK_SIZE == 262144 %}selected{% endif %}>256 KB (262144 B)</option>
+                <option value="1048576" {% if config.CHUNK_SIZE == 1048576 %}selected{% endif %}>1 MB (1048576 B)</option>
+              </select>
+            </label>
+
+            <!-- Toggle Switches -->
+            <ul class="flex flex-col divide-y divide-border">
+              <li class="py-sm flex items-center justify-between gap-md">
+                <span class="font-body text-body-md text-on-surface" data-design-text-token="body-md">Verify hash immediately after upload</span>
+                <button type="button" role="switch" aria-checked="true" aria-label="Verify hash immediately after upload" class="toggle-switch relative inline-flex h-6 w-11 shrink-0 rounded-full bg-primary p-xs transition-colors duration-state-change">
+                  <span class="toggle-knob inline-block h-4 w-4 rounded-full bg-mint translate-x-5 transition-transform duration-state-change"></span>
+                </button>
+              </li>
+              <li class="py-sm flex items-center justify-between gap-md">
+                <span class="font-body text-body-md text-on-surface" data-design-text-token="body-md">Require pre- and post-rollback hash parity</span>
+                <button type="button" role="switch" aria-checked="true" aria-label="Require hash verification before and after rollback" class="toggle-switch relative inline-flex h-6 w-11 shrink-0 rounded-full bg-primary p-xs transition-colors duration-state-change">
+                  <span class="toggle-knob inline-block h-4 w-4 rounded-full bg-mint translate-x-5 transition-transform duration-state-change"></span>
+                </button>
+              </li>
+              <li class="py-sm pb-0 flex items-center justify-between gap-md">
+                <span class="font-body text-body-md text-on-surface" data-design-text-token="body-md">Sign audit log entries with HMAC-SHA256</span>
+                <button type="button" role="switch" aria-checked="true" aria-label="Sign audit log entries with HMAC-SHA256" class="toggle-switch relative inline-flex h-6 w-11 shrink-0 rounded-full bg-primary p-xs transition-colors duration-state-change">
+                  <span class="toggle-knob inline-block h-4 w-4 rounded-full bg-mint translate-x-5 transition-transform duration-state-change"></span>
+                </button>
+              </li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- Card 3: Malware & Threat Scanning Engines -->
+        <article data-component-id="card-settings-malware" data-component-type="card" data-component-variant="elevated" class="bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg h-full">
+          <div class="flex flex-col gap-lg">
+            <header class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[20px] text-on-surface-muted" aria-hidden="true">security</span>
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Malware &amp; Threat Scanning Engines</h2>
+            </header>
+
+            <ul class="flex flex-col divide-y divide-border">
+              <li class="py-md first:pt-0 flex items-center justify-between gap-md">
+                <div class="flex flex-wrap items-center gap-sm">
+                  <span class="font-body text-body-md text-on-surface" data-design-text-token="body-md">EICAR &amp; Web-Shell Signature Engine</span>
+                  <span class="px-sm py-xs rounded-full bg-mint text-on-mint font-label text-label-sm" data-design-text-token="label-sm">Active</span>
+                </div>
+                <button type="button" role="switch" aria-checked="true" aria-label="Signature Engine" class="toggle-switch relative inline-flex h-6 w-11 shrink-0 rounded-full bg-primary p-xs transition-colors duration-state-change">
+                  <span class="toggle-knob inline-block h-4 w-4 rounded-full bg-mint translate-x-5 transition-transform duration-state-change"></span>
+                </button>
+              </li>
+
+              <li class="py-md flex items-center justify-between gap-md">
+                <div class="flex flex-wrap items-center gap-sm">
+                  <span class="font-body text-body-md text-on-surface" data-design-text-token="body-md">Magic-Byte MIME Spoofing Detector</span>
+                  <span class="px-sm py-xs rounded-full bg-mint text-on-mint font-label text-label-sm" data-design-text-token="label-sm">Active</span>
+                </div>
+                <button type="button" role="switch" aria-checked="true" aria-label="Magic-Byte MIME Spoofing Detector" class="toggle-switch relative inline-flex h-6 w-11 shrink-0 rounded-full bg-primary p-xs transition-colors duration-state-change">
+                  <span class="toggle-knob inline-block h-4 w-4 rounded-full bg-mint translate-x-5 transition-transform duration-state-change"></span>
+                </button>
+              </li>
+
+              <li class="py-md flex items-center justify-between gap-md">
+                <div class="flex flex-wrap items-center gap-sm">
+                  <span class="font-body text-body-md text-on-surface" data-design-text-token="body-md">Shannon Entropy Packed-Payload Detector</span>
+                  <span class="px-sm py-xs rounded-full bg-mint text-on-mint font-label text-label-sm" data-design-text-token="label-sm">Active</span>
+                </div>
+                <button type="button" role="switch" aria-checked="true" aria-label="Entropy Detector" class="toggle-switch relative inline-flex h-6 w-11 shrink-0 rounded-full bg-primary p-xs transition-colors duration-state-change">
+                  <span class="toggle-knob inline-block h-4 w-4 rounded-full bg-mint translate-x-5 transition-transform duration-state-change"></span>
+                </button>
+              </li>
+
+              <li class="py-md last:pb-0 flex items-center justify-between gap-md">
+                <div class="flex flex-wrap items-center gap-sm">
+                  <span class="font-body text-body-md text-on-surface" data-design-text-token="body-md">Auto-Quarantine Infected Uploads</span>
+                  <span class="px-sm py-xs rounded-full bg-mint text-on-mint font-label text-label-sm" data-design-text-token="label-sm">{% if config.AUTO_QUARANTINE %}Enabled{% else %}Disabled{% endif %}</span>
+                </div>
+                <button id="setting-auto-quarantine" type="button" role="switch" aria-checked="{{ 'true' if config.AUTO_QUARANTINE else 'false' }}" aria-label="Auto-Quarantine Infected Uploads" class="toggle-switch relative inline-flex h-6 w-11 shrink-0 rounded-full {% if config.AUTO_QUARANTINE %}bg-primary{% else %}bg-border-strong{% endif %} p-xs transition-colors duration-state-change">
+                  <span class="toggle-knob inline-block h-4 w-4 rounded-full {% if config.AUTO_QUARANTINE %}bg-mint translate-x-5{% else %}bg-surface translate-x-0{% endif %} transition-transform duration-state-change"></span>
+                </button>
+              </li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- Card 4: Automated Watcher & Retention Policy -->
+        <article data-component-id="card-settings-retention" data-component-type="card" data-component-variant="elevated" class="bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg h-full">
+          <div class="flex flex-col gap-lg">
+            <header class="flex items-center gap-sm">
+              <span class="material-symbols-outlined text-[20px] text-on-surface-muted" aria-hidden="true">schedule</span>
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Automated Watcher &amp; Retention Policy</h2>
+            </header>
+
+            <div class="flex flex-col gap-md">
+              <label class="flex flex-col gap-xs">
+                <span class="font-label text-label-sm uppercase text-on-surface-muted" data-design-text-token="label-sm">Scan Interval</span>
+                <select id="setting-scan-interval" class="w-full px-md py-sm rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0">
+                  <option value="30" {% if config.SCAN_INTERVAL_SECONDS == 30 %}selected{% endif %}>Every 30 seconds</option>
+                  <option value="60" {% if config.SCAN_INTERVAL_SECONDS == 60 %}selected{% endif %}>Every 60 seconds</option>
+                  <option value="300" {% if config.SCAN_INTERVAL_SECONDS == 300 %}selected{% endif %}>Every 5 minutes</option>
+                </select>
+              </label>
+
+              <label class="flex flex-col gap-xs">
+                <span class="font-label text-label-sm uppercase text-on-surface-muted" data-design-text-token="label-sm">Audit Log Retention</span>
+                <select id="setting-retention" class="w-full px-md py-sm rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-0">
+                  <option value="365d" {% if config.AUDIT_RETENTION_DAYS == '365d' %}selected{% endif %}>365 days • Append-only</option>
+                  <option value="730d" {% if config.AUDIT_RETENTION_DAYS == '730d' %}selected{% endif %}>730 days • Append-only</option>
+                  <option value="2555d" {% if config.AUDIT_RETENTION_DAYS == '2555d' %}selected{% endif %}>7 years • WORM Compliance</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <footer class="pt-md border-t border-border">
+            <button id="save-config-btn" type="button" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="w-full inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-primary text-on-primary hover:opacity-90 transition-opacity duration-state-change">
+              <span id="save-config-label" class="font-label text-label-lg" data-design-text-token="label-lg">Save Configuration</span>
+            </button>
+          </footer>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      let selectedBackend = '{{ config.STORAGE_BACKEND }}';
+      let selectedAlgo = '{{ config.DEFAULT_HASH_ALGORITHM }}';
+
+      const providerPills = document.querySelectorAll('.provider-pill');
+      providerPills.forEach((pill) => {
+        pill.addEventListener('click', () => {
+          selectedBackend = pill.getAttribute('data-backend') || 'local';
+          providerPills.forEach((btn) => {
+            const active = btn === pill;
+            btn.setAttribute('aria-selected', active ? 'true' : 'false');
+            btn.classList.toggle('bg-primary', active);
+            btn.classList.toggle('text-on-primary', active);
+            btn.classList.toggle('bg-canvas', !active);
+            btn.classList.toggle('text-on-surface-muted', !active);
+          });
+        });
+      });
+
+      const algoCards = document.querySelectorAll('.algo-card');
+      algoCards.forEach((card) => {
+        card.addEventListener('click', () => {
+          selectedAlgo = card.getAttribute('data-algo') || 'sha512';
+          algoCards.forEach((c) => {
+            const active = c === card;
+            c.classList.toggle('border-2', active);
+            c.classList.toggle('border-mint', active);
+            c.classList.toggle('bg-mint/20', active);
+            c.classList.toggle('border', !active);
+            c.classList.toggle('border-border', !active);
+            c.classList.toggle('bg-surface', !active);
+          });
+        });
+      });
+
+      document.querySelectorAll('.toggle-switch').forEach((sw) => {
+        sw.addEventListener('click', () => {
+          const checked = sw.getAttribute('aria-checked') === 'true';
+          const next = !checked;
+          sw.setAttribute('aria-checked', next ? 'true' : 'false');
+          sw.classList.toggle('bg-primary', next);
+          sw.classList.toggle('bg-border-strong', !next);
+          const knob = sw.querySelector('.toggle-knob');
+          if (knob) {
+            knob.classList.toggle('translate-x-5', next);
+            knob.classList.toggle('bg-mint', next);
+            knob.classList.toggle('translate-x-0', !next);
+            knob.classList.toggle('bg-surface', !next);
+          }
+        });
+      });
+
+      const testBtn = document.getElementById('test-conn-btn');
+      const testLabel = document.getElementById('test-conn-label');
+      if (testBtn && testLabel) {
+        testBtn.addEventListener('click', async () => {
+          testLabel.textContent = 'Testing...';
+          const resp = await fetch('/api/settings/test-connection', { method: 'POST' });
+          if (resp.ok) {
+            const data = await resp.json();
+            testLabel.textContent = data.backend.toUpperCase() + ' OK (' + data.object_count + ' objects)';
+          } else {
+            testLabel.textContent = 'Connection Failed';
+          }
+          setTimeout(() => { testLabel.textContent = 'Test Connection'; }, 2400);
+        });
+      }
+
+      const saveBtn = document.getElementById('save-config-btn');
+      const saveLabel = document.getElementById('save-config-label');
+      if (saveBtn && saveLabel) {
+        saveBtn.addEventListener('click', async () => {
+          saveLabel.textContent = 'Saving...';
+          const payload = {
+            storage_backend: selectedBackend,
+            s3_endpoint_url: document.getElementById('setting-endpoint-url').value,
+            s3_bucket_name: document.getElementById('setting-bucket-name').value,
+            local_vault_dir: document.getElementById('setting-vault-dir').value,
+            default_hash_algorithm: selectedAlgo,
+            chunk_size: Number(document.getElementById('setting-chunk-size').value),
+            scan_interval_seconds: Number(document.getElementById('setting-scan-interval').value),
+            audit_retention_days: document.getElementById('setting-retention').value,
+            auto_quarantine: document.getElementById('setting-auto-quarantine').getAttribute('aria-checked') === 'true',
+          };
+          const resp = await fetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (resp.ok) {
+            saveLabel.textContent = 'Configuration Saved & Signed';
+            setTimeout(() => { saveLabel.textContent = 'Save Configuration'; }, 2000);
+          } else {
+            saveLabel.textContent = 'Save Failed';
+          }
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
