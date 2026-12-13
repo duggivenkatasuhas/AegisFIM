@@ -19,6 +19,7 @@ from app.database import (
     insert_malware_scan,
     upsert_monitored_object,
 )
+from app.locks import get_object_lock
 from app.storage import StorageClient, get_storage_client
 
 EICAR_SIGNATURE = (
@@ -40,6 +41,10 @@ _MAGIC_SIGNATURES: Tuple[Tuple[bytes, str], ...] = (
     (b"\x7fELF", "application/x-elf"),
     (b"%PDF-", "application/pdf"),
     (b"PK\x03\x04", "application/zip"),
+    (b"\x1f\x8b", "application/gzip"),
+    (b"BZh", "application/x-bzip2"),
+    (b"\xfd7zXZ\x00", "application/x-xz"),
+    (b"7z\xbc\xaf\x27\x1c", "application/x-7z-compressed"),
     (b"\x89PNG\r\n\x1a\n", "image/png"),
     (b"\xff\xd8\xff", "image/jpeg"),
     (b"#!/", "text/x-shellscript"),
@@ -51,27 +56,33 @@ _EXECUTABLE_MIMES = {
     "text/x-shellscript",
 }
 
-_BENIGN_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".json", ".csv", ".txt"}
+_BENIGN_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".json", ".csv", ".txt"}
 _BENIGN_DECLARED_MIMES = {
     "application/pdf",
     "image/png",
     "image/jpeg",
+    "image/webp",
     "application/json",
     "text/csv",
     "text/plain",
 }
-_COMPRESSED_EXTENSIONS = {
-    ".zip",
-    ".gz",
-    ".bz2",
-    ".xz",
-    ".7z",
-    ".png",
-    ".jpg",
-    ".jpeg",
-    ".webp",
-    ".mp4",
-    ".woff2",
+_COMPRESSED_EXT_TO_MIMES: Dict[str, set[str]] = {
+    ".zip": {"application/zip"},
+    ".gz": {"application/gzip"},
+    ".bz2": {"application/x-bzip2"},
+    ".xz": {"application/x-xz"},
+    ".7z": {"application/x-7z-compressed"},
+    ".png": {"image/png"},
+    ".jpg": {"image/jpeg"},
+    ".jpeg": {"image/jpeg"},
+    ".webp": {"image/webp"},
+}
+_EXTENSION_EXPECTED_MIMES: Dict[str, set[str]] = {
+    **_COMPRESSED_EXT_TO_MIMES,
+    ".pdf": {"application/pdf"},
+    ".json": {"application/json", "text/plain"},
+    ".csv": {"text/csv", "text/plain"},
+    ".txt": {"text/plain"},
 }
 
 
@@ -88,19 +99,46 @@ def compute_shannon_entropy(data: bytes) -> float:
     return round(entropy, 4)
 
 
+def _normalize_mime_base(mime_type: str) -> str:
+    """Extract lowercase media type/subtype without MIME parameters like charset."""
+    return (mime_type or "application/octet-stream").split(";", 1)[0].strip().lower()
+
+
+def _decode_utf8_prefix_safe(data: bytes, limit: int = 8192) -> str:
+    """Decode leading bytes as UTF-8 without splitting a multi-byte sequence at ``limit``."""
+    prefix = data[:limit]
+    if len(data) > limit:
+        # Trim trailing UTF-8 continuation bytes and incomplete multi-byte leader
+        trim = 0
+        while trim < 3 and len(prefix) > trim and (prefix[-1 - trim] & 0xC0) == 0x80:
+            trim += 1
+        if len(prefix) > trim and (prefix[-1 - trim] & 0x80) != 0:
+            # Check if the leader byte starts a sequence longer than remaining bytes
+            lead = prefix[-1 - trim]
+            expected_len = (
+                2 if (lead & 0xE0) == 0xC0 else 3 if (lead & 0xF0) == 0xE0 else 4 if (lead & 0xF8) == 0xF0 else 1
+            )
+            if trim + 1 < expected_len:
+                prefix = prefix[: len(prefix) - trim - 1]
+    return prefix.decode("utf-8")
+
+
 def detect_true_mime(
     data: bytes,
     declared_mime_type: str = "application/octet-stream",
 ) -> str:
     """Infer true MIME type from leading magic bytes or UTF-8 text structure."""
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+
     for signature, mime in _MAGIC_SIGNATURES:
         if data.startswith(signature):
             return mime
 
     if b"\x00" not in data[:4096]:
         try:
-            data[:8192].decode("utf-8")
-            norm_decl = declared_mime_type.strip().lower()
+            _decode_utf8_prefix_safe(data, limit=8192)
+            norm_decl = _normalize_mime_base(declared_mime_type)
             if norm_decl in {"application/json", "text/csv", "text/plain"} or norm_decl.startswith("text/"):
                 return norm_decl
             return "text/plain"
@@ -138,7 +176,7 @@ def scan_bytes(
     declared_mime_type: str = "application/octet-stream",
 ) -> Dict[str, Any]:
     """Run multi-layer signature, magic-byte MIME, and entropy inspection on bytes."""
-    norm_declared = (declared_mime_type or "application/octet-stream").strip().lower()
+    norm_declared = _normalize_mime_base(declared_mime_type)
     sha256_digest = hashlib.sha256(data).hexdigest()
     size_bytes = len(data)
     ext = Path(object_key).suffix.lower()
@@ -187,6 +225,17 @@ def scan_bytes(
         )
     elif (
         verdict == "CLEAN"
+        and ext in _EXTENSION_EXPECTED_MIMES
+        and true_mime_type not in _EXTENSION_EXPECTED_MIMES[ext]
+    ):
+        verdict = "SUSPICIOUS_HEURISTIC"
+        threat_name = "Heuristic.MIME.Mismatch"
+        details = (
+            f"Magic-byte MIME '{true_mime_type}' conflicts with file extension '{ext}' "
+            f"for '{object_key}'."
+        )
+    elif (
+        verdict == "CLEAN"
         and true_mime_type not in {"text/plain", "application/octet-stream"}
         and norm_declared in _BENIGN_DECLARED_MIMES
         and true_mime_type != norm_declared
@@ -198,11 +247,15 @@ def scan_bytes(
             f"MIME '{norm_declared}'."
         )
 
-    # Layer 3: Shannon Entropy Analysis
+    # Layer 3: Shannon Entropy Analysis (exempt only when magic bytes confirm format)
     entropy_score = compute_shannon_entropy(data)
+    is_verified_compressed = (
+        ext in _COMPRESSED_EXT_TO_MIMES
+        and true_mime_type in _COMPRESSED_EXT_TO_MIMES[ext]
+    )
     if (
         verdict == "CLEAN"
-        and ext not in _COMPRESSED_EXTENSIONS
+        and not is_verified_compressed
         and size_bytes > 0
         and entropy_score > 7.6
     ):
@@ -210,7 +263,7 @@ def scan_bytes(
         threat_name = "Heuristic.HighEntropy.Packed"
         details = (
             f"Elevated Shannon entropy ({entropy_score:.2f} bits/byte) on "
-            f"non-compressed object '{object_key}'."
+            f"unverified/non-compressed object '{object_key}'."
         )
 
     return {
@@ -232,50 +285,55 @@ def scan_and_record(
     storage: Optional[StorageClient] = None,
     auto_quarantine: bool = True,
     db_path: Optional[str] = None,
+    preloaded_data: Optional[bytes] = None,
+    preloaded_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Download an object, scan it, optionally quarantine threats, and persist results."""
-    client = storage or get_storage_client()
-    meta = client.head_object(object_key)
-    data = client.download_object(object_key)
+    """Download an object (or scan preloaded bytes), quarantine threats, and persist."""
+    safe_key = StorageClient._validate_object_key(object_key)
+    client = storage or get_storage_client(db_path=db_path)
 
-    result = scan_bytes(
-        object_key,
-        data,
-        declared_mime_type=meta.get("content_type", "application/octet-stream"),
-    )
+    with get_object_lock(safe_key):
+        meta = preloaded_meta if preloaded_meta is not None else client.head_object(safe_key)
+        data = preloaded_data if preloaded_data is not None else client.download_object(safe_key)
 
-    quarantined = False
-    quarantine_path: Optional[str] = None
-    if result["verdict"] != "CLEAN" and auto_quarantine:
-        quarantine_path = client.quarantine_object(object_key)
-        quarantined = True
+        result = scan_bytes(
+            safe_key,
+            data,
+            declared_mime_type=meta.get("content_type", "application/octet-stream"),
+        )
 
-    saved = insert_malware_scan(
-        {
-            "object_key": object_key,
-            "sha256_digest": result["sha256_digest"],
-            "true_mime_type": result["true_mime_type"],
-            "declared_mime_type": result["declared_mime_type"],
-            "size_bytes": result["size_bytes"],
-            "entropy_score": result["entropy_score"],
-            "verdict": result["verdict"],
-            "threat_name": result["threat_name"] or "",
-            "engines_used": ",".join(result["engines_used"]),
+        quarantined = False
+        quarantine_path: Optional[str] = None
+        if result["verdict"] != "CLEAN" and auto_quarantine:
+            quarantine_path = client.quarantine_object(safe_key)
+            quarantined = True
+
+        saved = insert_malware_scan(
+            {
+                "object_key": safe_key,
+                "sha256_digest": result["sha256_digest"],
+                "true_mime_type": result["true_mime_type"],
+                "declared_mime_type": result["declared_mime_type"],
+                "size_bytes": result["size_bytes"],
+                "entropy_score": result["entropy_score"],
+                "verdict": result["verdict"],
+                "threat_name": result["threat_name"] or "",
+                "engines_used": ",".join(result["engines_used"]),
+                "quarantined": quarantined,
+            },
+            db_path=db_path,
+        )
+
+        if quarantined:
+            existing = get_monitored_object(safe_key, db_path=db_path)
+            if existing is not None:
+                existing["status"] = "QUARANTINED"
+                upsert_monitored_object(existing, db_path=db_path)
+
+        return {
+            **result,
+            "scan_id": saved["id"],
             "quarantined": quarantined,
-        },
-        db_path=db_path,
-    )
-
-    if quarantined:
-        existing = get_monitored_object(object_key, db_path=db_path)
-        if existing is not None:
-            existing["status"] = "QUARANTINED"
-            upsert_monitored_object(existing, db_path=db_path)
-
-    return {
-        **result,
-        "scan_id": saved["id"],
-        "quarantined": quarantined,
-        "quarantine_path": quarantine_path,
-        "scanned_at_utc": saved["scanned_at_utc"],
-    }
+            "quarantine_path": quarantine_path,
+            "scanned_at_utc": saved["scanned_at_utc"],
+        }

@@ -194,6 +194,11 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">ios_share</span>
             <span id="export-audit-label" class="font-label text-label-lg" data-design-text-token="label-lg">Export Signed Audit Report</span>
           </a>
+
+          <a id="export-forensic-btn" href="/api/audit/forensic-report" download="aegisfim-forensic-report.json" class="inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-surface text-on-surface border border-border-strong hover:bg-surface-subtle transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">description</span>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Export Forensic Report</span>
+          </a>
         </div>
       </section>
 

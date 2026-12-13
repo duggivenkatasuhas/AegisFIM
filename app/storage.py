@@ -15,8 +15,17 @@ from typing import Any, BinaryIO, Dict, List, Optional, Union
 import boto3
 from botocore.exceptions import ClientError
 
-from app.config import settings
+from app.config import get_runtime_policy, settings, validate_s3_endpoint_url
 from app.metadata import extract_metadata_snapshot
+
+
+def _safe_json_dict(raw_text: str) -> Optional[Dict[str, Any]]:
+    """Parse JSON text and return it only when it decodes to a dictionary."""
+    try:
+        parsed = json.loads(raw_text)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 class StorageClient:
@@ -32,18 +41,33 @@ class StorageClient:
         region: Optional[str] = None,
         aws_access_key_id: Optional[str] = None,
         aws_secret_access_key: Optional[str] = None,
+        db_path: Optional[str] = None,
     ) -> None:
         """Initialize the storage client for ``local``, ``minio``, or ``s3``."""
-        self.backend = (backend or settings.STORAGE_BACKEND).strip().lower()
+        policy = get_runtime_policy(db_path=db_path)
+        self.backend = (backend or str(policy["storage_backend"])).strip().lower()
         if self.backend not in {"local", "minio", "s3"}:
             raise ValueError(
                 f"Unsupported storage backend '{self.backend}'. "
                 "Expected 'local', 'minio', or 's3'."
             )
 
-        self.bucket_name = bucket_name or settings.S3_BUCKET_NAME
-        self.bucket_dir = Path(bucket_dir or settings.LOCAL_BUCKET_DIR).resolve()
-        self.vault_dir = Path(vault_dir or settings.LOCAL_VAULT_DIR).resolve()
+        resolved_bucket = (
+            bucket_name.strip() if bucket_name is not None else str(policy["s3_bucket_name"]).strip()
+        )
+        if not resolved_bucket:
+            raise ValueError("bucket_name must not be empty.")
+        self.bucket_name = resolved_bucket
+
+        raw_bucket_dir = bucket_dir if bucket_dir is not None else str(policy["local_bucket_dir"])
+        if isinstance(raw_bucket_dir, str) and (not raw_bucket_dir.strip() or "\x00" in raw_bucket_dir):
+            raise ValueError("bucket_dir must not be empty or contain null bytes.")
+        raw_vault_dir = vault_dir if vault_dir is not None else str(policy["local_vault_dir"])
+        if isinstance(raw_vault_dir, str) and (not raw_vault_dir.strip() or "\x00" in raw_vault_dir):
+            raise ValueError("vault_dir must not be empty or contain null bytes.")
+
+        self.bucket_dir = Path(raw_bucket_dir).resolve()
+        self.vault_dir = Path(raw_vault_dir).resolve()
         self.quarantine_dir = (self.bucket_dir / ".quarantine").resolve()
 
         self._s3 = None
@@ -56,10 +80,10 @@ class StorageClient:
                 ),
             }
             resolved_endpoint = endpoint_url or (
-                settings.S3_ENDPOINT_URL if self.backend == "minio" else None
+                str(policy["s3_endpoint_url"]) if self.backend == "minio" else None
             )
             if resolved_endpoint:
-                client_kwargs["endpoint_url"] = resolved_endpoint
+                client_kwargs["endpoint_url"] = validate_s3_endpoint_url(resolved_endpoint)
             self._s3 = boto3.client("s3", **client_kwargs)
         else:
             self.bucket_dir.mkdir(parents=True, exist_ok=True)
@@ -86,6 +110,14 @@ class StorageClient:
         if any(part in {"", ".", ".."} for part in parts):
             raise ValueError(
                 f"Invalid object key '{object_key}': path traversal segments are forbidden."
+            )
+        if (
+            normalized.endswith(".meta.json")
+            or normalized in {".aegis_vault", ".quarantine"}
+            or normalized.startswith((".aegis_vault/", ".quarantine/"))
+        ):
+            raise ValueError(
+                f"Invalid object key '{object_key}': reserved internal path or metadata suffix."
             )
         return normalized
 
@@ -177,9 +209,28 @@ class StorageClient:
             return snapshot
 
         assert self._s3 is not None
-        s3_user_meta = {
-            str(k): str(v) for k, v in (metadata or {}).items() if k != "acl_summary"
+        meta_in = dict(metadata or {})
+        raw_user_meta = meta_in.get("user_metadata", {})
+        s3_user_meta: Dict[str, str] = {}
+        if isinstance(raw_user_meta, dict):
+            for k, v in raw_user_meta.items():
+                if str(k).strip():
+                    s3_user_meta[str(k).strip().lower()] = str(v).strip()
+
+        reserved = {
+            "owner_actor",
+            "acl_summary",
+            "storage_class",
+            "last_modified_utc",
+            "etag",
+            "content_type",
+            "size_bytes",
+            "user_metadata",
         }
+        for k, v in meta_in.items():
+            if k not in reserved and str(k).strip():
+                s3_user_meta[str(k).strip().lower()] = str(v).strip()
+
         extra_args: Dict[str, Any] = {
             "Bucket": self.bucket_name,
             "Key": safe_key,
@@ -187,9 +238,23 @@ class StorageClient:
             "ContentType": content_type,
             "Metadata": s3_user_meta,
         }
-        if metadata and "acl_summary" in metadata:
-            extra_args["ACL"] = str(metadata["acl_summary"])
-        self._s3.put_object(**extra_args)
+        if meta_in.get("storage_class"):
+            extra_args["StorageClass"] = str(meta_in["storage_class"]).strip().upper()
+        acl_val = str(meta_in.get("acl_summary") or "").strip().lower()
+        if acl_val and acl_val != "private":
+            extra_args["ACL"] = acl_val
+        try:
+            self._s3.put_object(**extra_args)
+        except ClientError as exc:
+            if (
+                "ACL" in extra_args
+                and exc.response.get("Error", {}).get("Code")
+                == "AccessControlListNotSupported"
+            ):
+                extra_args.pop("ACL", None)
+                self._s3.put_object(**extra_args)
+            else:
+                raise
         return self.head_object(safe_key)
 
     def download_object(self, object_key: str) -> bytes:
@@ -220,8 +285,9 @@ class StorageClient:
 
             sidecar = self._sidecar_path(target_path)
             if sidecar.is_file():
-                raw_meta = json.loads(sidecar.read_text(encoding="utf-8"))
-                return extract_metadata_snapshot(safe_key, raw_meta)
+                raw_meta = _safe_json_dict(sidecar.read_text(encoding="utf-8"))
+                if raw_meta is not None:
+                    return extract_metadata_snapshot(safe_key, raw_meta)
 
             stat = target_path.stat()
             raw_bytes = target_path.read_bytes()
@@ -247,7 +313,9 @@ class StorageClient:
             if exc.response.get("Error", {}).get("Code") in {"NoSuchKey", "404"}:
                 raise FileNotFoundError(f"Object '{safe_key}' not found in bucket.") from exc
             raise
-        return extract_metadata_snapshot(safe_key, head)
+        head_normalized = dict(head)
+        head_normalized.setdefault("StorageClass", "STANDARD")
+        return extract_metadata_snapshot(safe_key, head_normalized)
 
     def list_objects(self, prefix: str = "") -> List[Dict[str, Any]]:
         """List active objects with optional prefix filtering.
@@ -264,7 +332,7 @@ class StorageClient:
                 return []
             items: List[Dict[str, Any]] = []
             for file_path in sorted(self.bucket_dir.rglob("*")):
-                if not file_path.is_file() or file_path.name.endswith(".meta.json"):
+                if file_path.is_symlink() or not file_path.is_file() or file_path.name.endswith(".meta.json"):
                     continue
                 rel_key = file_path.relative_to(self.bucket_dir).as_posix()
                 if not include_vault and (
@@ -290,7 +358,10 @@ class StorageClient:
                     continue
                 if not include_quarantine and key.startswith(".quarantine/"):
                     continue
-                items.append(self.head_object(key))
+                try:
+                    items.append(self.head_object(key))
+                except FileNotFoundError:
+                    continue
         return items
 
     def delete_object(self, object_key: str) -> bool:
@@ -401,6 +472,6 @@ class StorageClient:
         return quarantine_key
 
 
-def get_storage_client() -> StorageClient:
-    """Return a configured StorageClient instance using active settings."""
-    return StorageClient()
+def get_storage_client(db_path: Optional[str] = None) -> StorageClient:
+    """Return a configured StorageClient instance using active runtime policy."""
+    return StorageClient(db_path=db_path)

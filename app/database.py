@@ -95,6 +95,18 @@ CREATE INDEX IF NOT EXISTS idx_malware_scans_key
     ON malware_scans(object_key, scanned_at_utc DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_ts
     ON audit_logs(timestamp_utc DESC);
+
+CREATE TRIGGER IF NOT EXISTS prevent_audit_logs_update
+BEFORE UPDATE ON audit_logs
+BEGIN
+    SELECT RAISE(ABORT, 'audit_logs is append-only; updates are forbidden');
+END;
+
+CREATE TRIGGER IF NOT EXISTS prevent_audit_logs_delete
+BEFORE DELETE ON audit_logs
+BEGIN
+    SELECT RAISE(ABORT, 'audit_logs is append-only; deletions are forbidden');
+END;
 """
 
 
@@ -113,14 +125,20 @@ def _serialize_json(value: Any) -> str:
 
 
 @contextmanager
-def get_db(db_path: Optional[str] = None) -> Iterator[sqlite3.Connection]:
+def get_db(
+    db_path: Optional[str] = None,
+    immediate: bool = False,
+) -> Iterator[sqlite3.Connection]:
     """Yield a WAL-mode SQLite connection with Row factory and foreign keys enabled."""
     target_path = db_path or settings.DB_PATH
-    conn = sqlite3.connect(target_path)
+    conn = sqlite3.connect(target_path, timeout=30.0)
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA recursive_triggers = ON;")
         conn.execute("PRAGMA journal_mode = WAL;")
+        if immediate:
+            conn.execute("BEGIN IMMEDIATE;")
         yield conn
         conn.commit()
     except Exception:
@@ -392,6 +410,29 @@ def set_system_setting(
         ).fetchone()
     assert row is not None
     return dict(row)
+
+
+def set_system_settings_batch(
+    updates: Dict[str, str],
+    updated_at_utc: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> None:
+    """Persist multiple system settings in a single atomic SQLite transaction."""
+    if not updates:
+        return
+    ts = updated_at_utc or _utc_now_iso()
+    sql = """
+    INSERT INTO system_settings (key, value, updated_at_utc)
+    VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET
+        value = excluded.value,
+        updated_at_utc = excluded.updated_at_utc
+    """
+    with get_db(db_path) as conn:
+        conn.executemany(
+            sql,
+            [(key, str(value), ts) for key, value in updates.items()],
+        )
 
 
 def get_system_setting(

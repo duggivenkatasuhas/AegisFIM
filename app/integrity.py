@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 from botocore.exceptions import ClientError
 
 from app.audit import record_audit_event
-from app.config import settings
+from app.config import get_runtime_policy, settings
 from app.database import (
     get_monitored_object,
     get_object_version,
@@ -22,10 +22,45 @@ from app.database import (
     list_monitored_objects,
     upsert_monitored_object,
 )
-from app.hashing import compare_digests, compute_stream_hash
+from app.hashing import _validate_algorithm, compare_digests, compute_stream_hash
+from app.locks import get_object_lock
 from app.metadata import compare_metadata, extract_metadata_snapshot
 from app.scanner import scan_and_record
 from app.storage import StorageClient, get_storage_client
+
+
+class MalwareBlockedError(ValueError):
+    """Raised when baseline registration is blocked by the malware scanner."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        verdict: str,
+        threat_name: Optional[str],
+        quarantined: bool,
+        sha256_digest: str,
+        true_mime_type: str,
+    ) -> None:
+        super().__init__(message)
+        self.verdict = verdict
+        self.threat_name = threat_name
+        self.quarantined = quarantined
+        self.sha256_digest = sha256_digest
+        self.true_mime_type = true_mime_type
+
+
+def _safe_json_dict(raw_value: Any) -> Optional[Dict[str, Any]]:
+    """Decode JSON metadata into a dictionary, returning None if malformed."""
+    if not raw_value:
+        return None
+    if isinstance(raw_value, dict):
+        return raw_value
+    try:
+        parsed = json.loads(str(raw_value))
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def _utc_now_iso() -> str:
@@ -43,116 +78,137 @@ def register_baseline(
     """Scan an active object, store an immutable vault snapshot, and register baseline.
 
     Blocks baseline creation and quarantines the object if the malware scanner
-    returns an ``INFECTED`` verdict.
+    returns any non-``CLEAN`` verdict (``INFECTED`` or ``SUSPICIOUS_HEURISTIC``).
     """
-    client = storage or get_storage_client()
-    alg = (algorithm or settings.DEFAULT_HASH_ALGORITHM).strip().lower()
-
-    meta = client.head_object(object_key)
-    data = client.download_object(object_key)
-
-    scan_result = scan_and_record(
-        object_key,
-        storage=client,
-        auto_quarantine=True,
-        db_path=db_path,
+    safe_key = StorageClient._validate_object_key(object_key)
+    policy = get_runtime_policy(db_path=db_path)
+    client = storage or get_storage_client(db_path=db_path)
+    alg = _validate_algorithm(
+        algorithm if algorithm is not None else str(policy["default_hash_algorithm"])
     )
-    if scan_result["verdict"] == "INFECTED":
-        record_audit_event(
-            event_type="BASELINE_BLOCKED_INFECTED",
-            actor=actor,
-            object_key=object_key,
-            details={
-                "threat_name": scan_result["threat_name"],
-                "quarantined": scan_result["quarantined"],
+    chunk_size = int(policy["chunk_size_bytes"])
+    auto_quarantine = bool(policy["auto_quarantine"])
+
+    with get_object_lock(safe_key):
+        meta = client.head_object(safe_key)
+        data = client.download_object(safe_key)
+
+        scan_result = scan_and_record(
+            safe_key,
+            storage=client,
+            auto_quarantine=auto_quarantine,
+            db_path=db_path,
+            preloaded_data=data,
+            preloaded_meta=meta,
+        )
+        if scan_result["verdict"] != "CLEAN":
+            ev_type = (
+                "BASELINE_BLOCKED_INFECTED"
+                if scan_result["verdict"] == "INFECTED"
+                else "BASELINE_BLOCKED_SUSPICIOUS"
+            )
+            record_audit_event(
+                event_type=ev_type,
+                actor=actor,
+                object_key=safe_key,
+                details={
+                    "verdict": scan_result["verdict"],
+                    "threat_name": scan_result["threat_name"],
+                    "quarantined": scan_result["quarantined"],
+                },
+                db_path=db_path,
+            )
+            raise MalwareBlockedError(
+                f"Cannot register baseline for {scan_result['verdict'].lower()} object "
+                f"'{safe_key}' ({scan_result['threat_name'] or 'security gate blocked'}).",
+                verdict=str(scan_result["verdict"]),
+                threat_name=scan_result["threat_name"],
+                quarantined=bool(scan_result["quarantined"]),
+                sha256_digest=str(scan_result["sha256_digest"]),
+                true_mime_type=str(scan_result["true_mime_type"]),
+            )
+
+        hash_result = compute_stream_hash(
+            io.BytesIO(data),
+            algorithm=alg,
+            chunk_size=chunk_size,
+            db_path=db_path,
+        )
+        digest = hash_result["digest"]
+        now_iso = _utc_now_iso()
+
+        existing_versions = get_object_versions(safe_key, db_path=db_path)
+        version_number = (
+            max(v["version_number"] for v in existing_versions) + 1
+            if existing_versions
+            else 1
+        )
+
+        vault_path = client.save_vault_snapshot(safe_key, version_number, data, meta)
+
+        monitored = upsert_monitored_object(
+            {
+                "object_key": safe_key,
+                "bucket_name": client.bucket_name,
+                "current_version": version_number,
+                "status": "VERIFIED",
+                "algorithm": alg,
+                "baseline_digest": digest,
+                "latest_digest": digest,
+                "size_bytes": meta["size_bytes"],
+                "content_type": meta["content_type"],
+                "etag": meta["etag"],
+                "storage_class": meta["storage_class"],
+                "owner_actor": meta["owner_actor"],
+                "acl_summary": meta["acl_summary"],
+                "last_modified_utc": meta["last_modified_utc"],
+                "last_scanned_utc": now_iso,
+                "metadata_json": meta,
             },
             db_path=db_path,
         )
-        raise ValueError(
-            f"Cannot register baseline for infected object '{object_key}' "
-            f"({scan_result['threat_name']})."
+
+        version_row = insert_object_version(
+            {
+                "object_key": safe_key,
+                "version_number": version_number,
+                "vault_path": vault_path,
+                "algorithm": alg,
+                "digest": digest,
+                "size_bytes": meta["size_bytes"],
+                "content_type": meta["content_type"],
+                "metadata_json": meta,
+                "approved_by": actor,
+                "created_at_utc": now_iso,
+                "is_trusted": True,
+            },
+            db_path=db_path,
         )
 
-    hash_result = compute_stream_hash(
-        io.BytesIO(data),
-        algorithm=alg,
-        chunk_size=settings.CHUNK_SIZE,
-    )
-    digest = hash_result["digest"]
-    now_iso = _utc_now_iso()
+        audit_entry = record_audit_event(
+            event_type="BASELINE_REGISTERED",
+            actor=actor,
+            object_key=safe_key,
+            after_digest=digest,
+            details={
+                "algorithm": alg,
+                "version_number": version_number,
+                "vault_path": vault_path,
+            },
+            db_path=db_path,
+        )
 
-    existing_versions = get_object_versions(object_key, db_path=db_path)
-    version_number = (
-        max(v["version_number"] for v in existing_versions) + 1
-        if existing_versions
-        else 1
-    )
-
-    vault_path = client.save_vault_snapshot(object_key, version_number, data, meta)
-
-    monitored = upsert_monitored_object(
-        {
-            "object_key": object_key,
-            "bucket_name": client.bucket_name,
-            "current_version": version_number,
+        return {
+            "object_key": safe_key,
             "status": "VERIFIED",
+            "version_number": version_number,
             "algorithm": alg,
             "baseline_digest": digest,
-            "latest_digest": digest,
-            "size_bytes": meta["size_bytes"],
-            "content_type": meta["content_type"],
-            "etag": meta["etag"],
-            "storage_class": meta["storage_class"],
-            "owner_actor": meta["owner_actor"],
-            "acl_summary": meta["acl_summary"],
-            "last_modified_utc": meta["last_modified_utc"],
-            "last_scanned_utc": now_iso,
-            "metadata_json": meta,
-        },
-        db_path=db_path,
-    )
-
-    version_row = insert_object_version(
-        {
-            "object_key": object_key,
-            "version_number": version_number,
             "vault_path": vault_path,
-            "algorithm": alg,
-            "digest": digest,
-            "size_bytes": meta["size_bytes"],
-            "content_type": meta["content_type"],
-            "metadata_json": meta,
-            "approved_by": actor,
-            "created_at_utc": now_iso,
-            "is_trusted": True,
-        },
-        db_path=db_path,
-    )
-
-    audit_entry = record_audit_event(
-        event_type="BASELINE_REGISTERED",
-        actor=actor,
-        object_key=object_key,
-        after_digest=digest,
-        details={
-            "algorithm": alg,
-            "version_number": version_number,
-            "vault_path": vault_path,
-        },
-        db_path=db_path,
-    )
-
-    return {
-        "object_key": object_key,
-        "status": "VERIFIED",
-        "version_number": version_number,
-        "algorithm": alg,
-        "baseline_digest": digest,
-        "vault_path": vault_path,
-        "monitored_object": monitored,
-        "version_record": version_row,
-        "audit_event_id": audit_entry["event_id"],
-    }
+            "monitored_object": monitored,
+            "version_record": version_row,
+            "audit_event_id": audit_entry["event_id"],
+        }
 
 
 def verify_object_integrity(
@@ -162,128 +218,133 @@ def verify_object_integrity(
     db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Verify a monitored object's cryptographic digest and metadata against baseline."""
-    client = storage or get_storage_client()
-    baseline = get_monitored_object(object_key, db_path=db_path)
-    if baseline is None:
-        raise KeyError(f"Object '{object_key}' is not registered in monitored_objects.")
+    safe_key = StorageClient._validate_object_key(object_key)
+    policy = get_runtime_policy(db_path=db_path)
+    client = storage or get_storage_client(db_path=db_path)
 
-    now_iso = _utc_now_iso()
+    with get_object_lock(safe_key):
+        baseline = get_monitored_object(safe_key, db_path=db_path)
+        if baseline is None:
+            raise KeyError(f"Object '{safe_key}' is not registered in monitored_objects.")
 
-    try:
-        live_meta = client.head_object(object_key)
-        live_bytes = client.download_object(object_key)
-    except (FileNotFoundError, ClientError):
-        if baseline["status"] == "QUARANTINED":
+        now_iso = _utc_now_iso()
+
+        try:
+            live_meta = client.head_object(safe_key)
+            live_bytes = client.download_object(safe_key)
+        except FileNotFoundError:
+            if baseline["status"] == "QUARANTINED":
+                baseline["last_scanned_utc"] = now_iso
+                upsert_monitored_object(baseline, db_path=db_path)
+                return {
+                    "object_key": safe_key,
+                    "status": "QUARANTINED",
+                    "is_verified": False,
+                    "digest_comparison": None,
+                    "metadata_comparison": None,
+                    "last_scanned_utc": now_iso,
+                }
+
+            baseline["status"] = "MISSING"
             baseline["last_scanned_utc"] = now_iso
             upsert_monitored_object(baseline, db_path=db_path)
+
+            record_audit_event(
+                event_type="OBJECT_MISSING",
+                actor=actor,
+                object_key=safe_key,
+                before_digest=baseline["baseline_digest"],
+                details={"bucket_name": baseline["bucket_name"]},
+                db_path=db_path,
+            )
             return {
-                "object_key": object_key,
-                "status": "QUARANTINED",
+                "object_key": safe_key,
+                "status": "MISSING",
                 "is_verified": False,
                 "digest_comparison": None,
                 "metadata_comparison": None,
                 "last_scanned_utc": now_iso,
             }
 
-        baseline["status"] = "MISSING"
-        baseline["last_scanned_utc"] = now_iso
-        upsert_monitored_object(baseline, db_path=db_path)
-
-        record_audit_event(
-            event_type="OBJECT_MISSING",
-            actor=actor,
-            object_key=object_key,
-            before_digest=baseline["baseline_digest"],
-            details={"bucket_name": baseline["bucket_name"]},
+        live_hash = compute_stream_hash(
+            io.BytesIO(live_bytes),
+            algorithm=baseline["algorithm"],
+            chunk_size=int(policy["chunk_size_bytes"]),
             db_path=db_path,
         )
-        return {
-            "object_key": object_key,
-            "status": "MISSING",
-            "is_verified": False,
-            "digest_comparison": None,
-            "metadata_comparison": None,
-            "last_scanned_utc": now_iso,
-        }
+        digest_cmp = compare_digests(baseline["baseline_digest"], live_hash["digest"])
 
-    live_hash = compute_stream_hash(
-        io.BytesIO(live_bytes),
-        algorithm=baseline["algorithm"],
-        chunk_size=settings.CHUNK_SIZE,
-    )
-    digest_cmp = compare_digests(baseline["baseline_digest"], live_hash["digest"])
-
-    version_row = get_object_version(
-        object_key, int(baseline["current_version"]), db_path=db_path
-    )
-    if version_row and version_row.get("metadata_json"):
-        baseline_meta = extract_metadata_snapshot(
-            object_key, json.loads(version_row["metadata_json"])
+        version_row = get_object_version(
+            safe_key, int(baseline["current_version"]), db_path=db_path
         )
-    elif baseline.get("metadata_json"):
-        baseline_meta = extract_metadata_snapshot(
-            object_key, json.loads(baseline["metadata_json"])
+        version_meta = (
+            _safe_json_dict(version_row.get("metadata_json")) if version_row else None
         )
-    else:
-        baseline_meta = extract_metadata_snapshot(object_key, baseline)
+        baseline_stored_meta = _safe_json_dict(baseline.get("metadata_json"))
+        if version_meta is not None:
+            baseline_meta = extract_metadata_snapshot(safe_key, version_meta)
+        elif baseline_stored_meta is not None:
+            baseline_meta = extract_metadata_snapshot(safe_key, baseline_stored_meta)
+        else:
+            baseline_meta = extract_metadata_snapshot(safe_key, baseline)
 
-    meta_cmp = compare_metadata(baseline_meta, live_meta)
+        meta_cmp = compare_metadata(baseline_meta, live_meta)
 
-    if not digest_cmp["is_match"]:
-        new_status = "TAMPERED"
-        record_audit_event(
-            event_type="INTEGRITY_TAMPERED",
-            actor=actor,
-            object_key=object_key,
-            before_digest=baseline["baseline_digest"],
-            after_digest=live_hash["digest"],
-            details={
-                "algorithm": baseline["algorithm"],
-                "char_similarity_pct": digest_cmp["char_similarity_pct"],
-                "bit_similarity_pct": digest_cmp["bit_similarity_pct"],
+        if not digest_cmp["is_match"]:
+            new_status = "TAMPERED"
+            record_audit_event(
+                event_type="INTEGRITY_TAMPERED",
+                actor=actor,
+                object_key=safe_key,
+                before_digest=baseline["baseline_digest"],
+                after_digest=live_hash["digest"],
+                details={
+                    "algorithm": baseline["algorithm"],
+                    "char_similarity_pct": digest_cmp["char_similarity_pct"],
+                    "bit_similarity_pct": digest_cmp["bit_similarity_pct"],
+                },
+                db_path=db_path,
+            )
+        elif meta_cmp["drift_severity"] == "SECURITY_DRIFT":
+            new_status = "METADATA_DRIFT"
+            record_audit_event(
+                event_type="METADATA_DRIFT_DETECTED",
+                actor=actor,
+                object_key=safe_key,
+                before_digest=baseline["baseline_digest"],
+                after_digest=live_hash["digest"],
+                details={"changed_fields": meta_cmp["changed_fields"]},
+                db_path=db_path,
+            )
+        else:
+            new_status = "VERIFIED"
+
+        upsert_monitored_object(
+            {
+                **baseline,
+                "latest_digest": live_hash["digest"],
+                "status": new_status,
+                "size_bytes": live_meta["size_bytes"],
+                "content_type": live_meta["content_type"],
+                "etag": live_meta["etag"],
+                "storage_class": live_meta["storage_class"],
+                "owner_actor": live_meta["owner_actor"],
+                "acl_summary": live_meta["acl_summary"],
+                "last_modified_utc": live_meta["last_modified_utc"],
+                "last_scanned_utc": now_iso,
+                "metadata_json": live_meta,
             },
             db_path=db_path,
         )
-    elif meta_cmp["drift_severity"] == "SECURITY_DRIFT":
-        new_status = "METADATA_DRIFT"
-        record_audit_event(
-            event_type="METADATA_DRIFT_DETECTED",
-            actor=actor,
-            object_key=object_key,
-            before_digest=baseline["baseline_digest"],
-            after_digest=live_hash["digest"],
-            details={"changed_fields": meta_cmp["changed_fields"]},
-            db_path=db_path,
-        )
-    else:
-        new_status = "VERIFIED"
 
-    upsert_monitored_object(
-        {
-            **baseline,
-            "latest_digest": live_hash["digest"],
+        return {
+            "object_key": safe_key,
             "status": new_status,
-            "size_bytes": live_meta["size_bytes"],
-            "content_type": live_meta["content_type"],
-            "etag": live_meta["etag"],
-            "storage_class": live_meta["storage_class"],
-            "owner_actor": live_meta["owner_actor"],
-            "acl_summary": live_meta["acl_summary"],
-            "last_modified_utc": live_meta["last_modified_utc"],
+            "is_verified": new_status == "VERIFIED",
+            "digest_comparison": digest_cmp,
+            "metadata_comparison": meta_cmp,
             "last_scanned_utc": now_iso,
-            "metadata_json": live_meta,
-        },
-        db_path=db_path,
-    )
-
-    return {
-        "object_key": object_key,
-        "status": new_status,
-        "is_verified": new_status == "VERIFIED",
-        "digest_comparison": digest_cmp,
-        "metadata_comparison": meta_cmp,
-        "last_scanned_utc": now_iso,
-    }
+        }
 
 
 def scan_all_objects(
@@ -292,7 +353,7 @@ def scan_all_objects(
     db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Verify all registered baselines and auto-register newly discovered bucket objects."""
-    client = storage or get_storage_client()
+    client = storage or get_storage_client(db_path=db_path)
     registered = list_monitored_objects(db_path=db_path)
     registered_keys = {item["object_key"] for item in registered}
 
@@ -326,12 +387,14 @@ def scan_all_objects(
                         "newly_discovered": True,
                     }
                 )
-            except ValueError:
-                quarantined_new += 1
+            except MalwareBlockedError as exc:
+                quarantined_flag = bool(exc.quarantined)
+                if quarantined_flag:
+                    quarantined_new += 1
                 results.append(
                     {
                         "object_key": key,
-                        "status": "QUARANTINED",
+                        "status": "QUARANTINED" if quarantined_flag else exc.verdict,
                         "is_verified": False,
                         "newly_discovered": True,
                     }

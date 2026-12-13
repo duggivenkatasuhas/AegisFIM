@@ -3,7 +3,9 @@
 from contextlib import asynccontextmanager
 import io
 import json
+import os
 from pathlib import Path
+import threading
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Request
@@ -12,8 +14,25 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from app.audit import list_audit_events, record_audit_event, verify_audit_chain
-from app.config import settings
+from app.audit import (
+    build_forensic_report,
+    list_audit_events,
+    record_audit_event,
+    verify_audit_chain,
+)
+from app.config import (
+    ALLOWED_AUDIT_RETENTION_DAYS,
+    MAX_CHUNK_SIZE_BYTES,
+    MAX_SCAN_INTERVAL_SECONDS,
+    MIN_CHUNK_SIZE_BYTES,
+    MIN_SCAN_INTERVAL_SECONDS,
+    get_runtime_policy,
+    settings,
+    validate_local_vault_dir,
+    validate_s3_bucket_name,
+    validate_s3_endpoint_url,
+    validate_security_config,
+)
 from app.database import (
     get_monitored_object,
     get_object_version,
@@ -21,23 +40,35 @@ from app.database import (
     init_db,
     list_malware_scans,
     list_monitored_objects,
-    list_system_settings,
-    set_system_setting,
+    set_system_settings_batch,
 )
 from app.hashing import (
     SUPPORTED_ALGORITHMS,
+    _validate_algorithm,
     compare_digests,
     compute_multi_algorithm_benchmark,
 )
-from app.integrity import register_baseline, scan_all_objects, verify_object_integrity
+from app.integrity import (
+    MalwareBlockedError,
+    register_baseline,
+    scan_all_objects,
+    verify_object_integrity,
+)
+from app.locks import get_object_lock
 from app.rollback import rollback_object
 from app.scanner import EICAR_SIGNATURE, scan_and_record
-from app.scheduler import get_scheduler_status, start_scheduler, stop_scheduler
+from app.scheduler import (
+    get_scheduler_status,
+    reschedule_watcher,
+    start_scheduler,
+    stop_scheduler,
+)
 from app.storage import StorageClient, get_storage_client
 
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = BASE_DIR / "templates"
 STATIC_DIR = BASE_DIR / "static"
+_storage_swap_lock = threading.Lock()
 
 
 def _db_path_for(request: Optional[Request] = None) -> Optional[str]:
@@ -50,12 +81,13 @@ def _db_path_for(request: Optional[Request] = None) -> Optional[str]:
 
 
 def _storage_for(request: Optional[Request] = None) -> StorageClient:
-    """Return active StorageClient from app.state or default settings."""
-    if request is not None and getattr(request.app.state, "storage", None) is not None:
-        return request.app.state.storage
-    if getattr(app.state, "storage", None) is not None:
-        return app.state.storage
-    return get_storage_client()
+    """Return active StorageClient from app.state or runtime policy."""
+    with _storage_swap_lock:
+        if request is not None and getattr(request.app.state, "storage", None) is not None:
+            return request.app.state.storage
+        if getattr(app.state, "storage", None) is not None:
+            return app.state.storage
+    return get_storage_client(db_path=_db_path_for(request))
 
 
 def _format_bytes(size_bytes: int) -> str:
@@ -94,7 +126,7 @@ def seed_demo_data(
     if list_monitored_objects(db_path=db_path):
         return
 
-    client = storage or get_storage_client()
+    client = storage or get_storage_client(db_path=db_path)
 
     demo_files = [
         (
@@ -210,12 +242,15 @@ def seed_demo_data(
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    """Initialize SQLite schema, seed initial demo state, and manage watcher."""
+    """Validate security config, initialize SQLite schema, seed data, and start watcher."""
+    validate_security_config()
     db_path = _db_path_for()
     storage = _storage_for()
     init_db(db_path=db_path)
-    seed_demo_data(storage=storage, db_path=db_path)
-    start_scheduler()
+    active_env = os.getenv("AEGIS_ENV", settings.AEGIS_ENV).strip().lower()
+    if active_env in {"development", "test"}:
+        seed_demo_data(storage=storage, db_path=db_path)
+    start_scheduler(db_path=db_path, storage_getter=_storage_for)
     try:
         yield
     finally:
@@ -228,6 +263,18 @@ app = FastAPI(
     version="0.2.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
+    """Attach standard browser hardening headers and disable caching on audit exports."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if request.url.path.startswith("/api/audit/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -264,24 +311,36 @@ class SettingsUpdateRequest(BaseModel):
 
 
 def _build_active_config(db_path: Optional[str] = None) -> Dict[str, Any]:
-    """Merge default Settings with persisted overrides from ``system_settings``."""
-    stored = list_system_settings(db_path=db_path)
+    """Return live merged policy values from SQLite ``system_settings`` and defaults."""
+    policy = get_runtime_policy(db_path=db_path)
     return {
-        "STORAGE_BACKEND": stored.get("storage_backend", settings.STORAGE_BACKEND),
-        "S3_ENDPOINT_URL": stored.get("s3_endpoint_url", settings.S3_ENDPOINT_URL),
-        "S3_BUCKET_NAME": stored.get("s3_bucket_name", settings.S3_BUCKET_NAME),
-        "LOCAL_BUCKET_DIR": settings.LOCAL_BUCKET_DIR,
-        "LOCAL_VAULT_DIR": stored.get("local_vault_dir", settings.LOCAL_VAULT_DIR),
-        "DEFAULT_HASH_ALGORITHM": stored.get(
-            "default_hash_algorithm", settings.DEFAULT_HASH_ALGORITHM
-        ),
-        "CHUNK_SIZE": int(stored.get("chunk_size", settings.CHUNK_SIZE)),
-        "SCAN_INTERVAL_SECONDS": int(
-            stored.get("scan_interval_seconds", settings.SCAN_INTERVAL_SECONDS)
-        ),
-        "AUDIT_RETENTION_DAYS": stored.get("audit_retention_days", "365d"),
-        "AUTO_QUARANTINE": stored.get("auto_quarantine", "true").lower() == "true",
+        "STORAGE_BACKEND": policy["storage_backend"],
+        "S3_ENDPOINT_URL": policy["s3_endpoint_url"],
+        "S3_BUCKET_NAME": policy["s3_bucket_name"],
+        "LOCAL_BUCKET_DIR": policy["local_bucket_dir"],
+        "LOCAL_VAULT_DIR": policy["local_vault_dir"],
+        "DEFAULT_HASH_ALGORITHM": policy["default_hash_algorithm"],
+        "CHUNK_SIZE": policy["chunk_size_bytes"],
+        "SCAN_INTERVAL_SECONDS": policy["scan_interval_seconds"],
+        "AUDIT_RETENTION_DAYS": policy["audit_retention_days"],
+        "AUTO_QUARANTINE": policy["auto_quarantine"],
     }
+
+
+def _validate_s3_endpoint_url(url: str) -> str:
+    """Validate S3/MinIO endpoint URL against SSRF, mapping errors to HTTP 400."""
+    try:
+        return validate_s3_endpoint_url(url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _validate_api_object_key(raw_key: str) -> str:
+    """Validate and normalize an API-supplied object key, raising HTTP 400 on abuse."""
+    try:
+        return StorageClient._validate_object_key(raw_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _enrich_object(obj: Dict[str, Any]) -> Dict[str, Any]:
@@ -475,7 +534,9 @@ async def hash_compare_page(
         try:
             live_bytes = storage.download_object(key)
             live_size_bytes = len(live_bytes)
-            benchmark = compute_multi_algorithm_benchmark(io.BytesIO(live_bytes))
+            benchmark = compute_multi_algorithm_benchmark(
+                io.BytesIO(live_bytes), db_path=db_path
+            )
         except FileNotFoundError:
             benchmark = []
 
@@ -607,44 +668,72 @@ async def api_upload_and_register(request: Request) -> JSONResponse:
     raw_bytes = await upload.read()
     filename = getattr(upload, "filename", None) or "uploaded_object.bin"
     content_type = getattr(upload, "content_type", None) or "application/octet-stream"
-    requested_key = str(form.get("object_key") or "").strip().lstrip("/")
-    object_key = requested_key or f"uploads/{Path(filename).name}"
+    requested_key = str(form.get("object_key") or "").strip()
+    object_key = _validate_api_object_key(
+        requested_key if requested_key else f"uploads/{Path(filename).name}"
+    )
     algorithm = str(form.get("algorithm") or "").strip().lower() or None
+    if algorithm is not None:
+        try:
+            algorithm = _validate_algorithm(algorithm)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
-        storage.upload_object(
-            object_key,
-            raw_bytes,
-            content_type=content_type,
-            metadata={"owner_actor": "web-operator", "acl_summary": "private"},
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    try:
-        reg = register_baseline(
-            object_key,
-            actor="web-operator",
-            algorithm=algorithm,
-            storage=storage,
-            db_path=db_path,
-        )
-    except ValueError as exc:
-        record_audit_event(
-            event_type="MALWARE_QUARANTINED",
-            actor="upload-guard",
-            object_key=object_key,
-            details={"reason": str(exc)},
-            db_path=db_path,
-        )
+        with get_object_lock(object_key):
+            storage.upload_object(
+                object_key,
+                raw_bytes,
+                content_type=content_type,
+                metadata={"owner_actor": "web-operator", "acl_summary": "private"},
+            )
+            reg = register_baseline(
+                object_key,
+                actor="web-operator",
+                algorithm=algorithm,
+                storage=storage,
+                db_path=db_path,
+            )
+    except MalwareBlockedError as exc:
+        if exc.quarantined:
+            record_audit_event(
+                event_type="MALWARE_QUARANTINED",
+                actor="upload-guard",
+                object_key=object_key,
+                after_digest=exc.sha256_digest,
+                details={
+                    "verdict": exc.verdict,
+                    "threat_name": exc.threat_name,
+                    "true_mime_type": exc.true_mime_type,
+                    "reason": str(exc),
+                },
+                db_path=db_path,
+            )
+        else:
+            record_audit_event(
+                event_type="MALWARE_DETECTED",
+                actor="upload-guard",
+                object_key=object_key,
+                after_digest=exc.sha256_digest,
+                details={
+                    "verdict": exc.verdict,
+                    "threat_name": exc.threat_name,
+                    "true_mime_type": exc.true_mime_type,
+                    "reason": str(exc),
+                },
+                db_path=db_path,
+            )
         return JSONResponse(
             status_code=400,
             content={
-                "status": "QUARANTINED",
+                "status": "QUARANTINED" if exc.quarantined else exc.verdict,
+                "quarantined": exc.quarantined,
                 "object_key": object_key,
                 "detail": str(exc),
             },
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     return JSONResponse(
         status_code=200,
@@ -673,41 +762,42 @@ async def api_simulate_tamper(object_key: str, request: Request) -> JSONResponse
     """Modify an object's bytes in storage and verify integrity so TAMPERED triggers."""
     db_path = _db_path_for(request)
     storage = _storage_for(request)
-    clean_key = object_key.lstrip("/")
+    clean_key = _validate_api_object_key(object_key.lstrip("/"))
 
-    baseline = get_monitored_object(clean_key, db_path=db_path)
-    if baseline is None:
-        raise HTTPException(
-            status_code=404, detail=f"Object '{clean_key}' has no registered baseline."
+    with get_object_lock(clean_key):
+        baseline = get_monitored_object(clean_key, db_path=db_path)
+        if baseline is None:
+            raise HTTPException(
+                status_code=404, detail=f"Object '{clean_key}' has no registered baseline."
+            )
+
+        try:
+            current_bytes = storage.download_object(clean_key)
+            current_meta = storage.head_object(clean_key)
+        except FileNotFoundError:
+            current_bytes = b'{"status": "tampered"}'
+            current_meta = {
+                "content_type": baseline.get("content_type", "application/octet-stream"),
+                "owner_actor": baseline.get("owner_actor", "attacker"),
+                "acl_summary": baseline.get("acl_summary", "private"),
+            }
+
+        tampered_bytes = current_bytes + b"\n# [AEGISFIM_SIMULATED_TAMPER]\n"
+        storage.upload_object(
+            clean_key,
+            tampered_bytes,
+            content_type=str(current_meta.get("content_type", "application/octet-stream")),
+            metadata={
+                "owner_actor": str(current_meta.get("owner_actor", "unknown-actor")),
+                "acl_summary": str(current_meta.get("acl_summary", "private")),
+            },
         )
-
-    try:
-        current_bytes = storage.download_object(clean_key)
-        current_meta = storage.head_object(clean_key)
-    except FileNotFoundError:
-        current_bytes = b'{"status": "tampered"}'
-        current_meta = {
-            "content_type": baseline.get("content_type", "application/octet-stream"),
-            "owner_actor": baseline.get("owner_actor", "attacker"),
-            "acl_summary": baseline.get("acl_summary", "private"),
-        }
-
-    tampered_bytes = current_bytes + b"\n# [AEGISFIM_SIMULATED_TAMPER]\n"
-    storage.upload_object(
-        clean_key,
-        tampered_bytes,
-        content_type=str(current_meta.get("content_type", "application/octet-stream")),
-        metadata={
-            "owner_actor": str(current_meta.get("owner_actor", "unknown-actor")),
-            "acl_summary": str(current_meta.get("acl_summary", "private")),
-        },
-    )
-    report = verify_object_integrity(
-        clean_key,
-        actor="tamper-simulator",
-        storage=storage,
-        db_path=db_path,
-    )
+        report = verify_object_integrity(
+            clean_key,
+            actor="tamper-simulator",
+            storage=storage,
+            db_path=db_path,
+        )
     return JSONResponse(status_code=200, content=report)
 
 
@@ -716,7 +806,7 @@ async def api_rollback_object(object_key: str, request: Request) -> JSONResponse
     """Restore an object from the version vault with pre/post cryptographic checks."""
     db_path = _db_path_for(request)
     storage = _storage_for(request)
-    clean_key = object_key.lstrip("/")
+    clean_key = _validate_api_object_key(object_key.lstrip("/"))
 
     target_version = 1
     actor = "admin"
@@ -724,12 +814,23 @@ async def api_rollback_object(object_key: str, request: Request) -> JSONResponse
     if body_bytes:
         try:
             payload = json.loads(body_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON rollback payload.") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Rollback payload must be a JSON object.")
+        try:
             target_version = int(payload.get("version", 1))
-            actor = str(payload.get("actor", "admin"))
-        except (ValueError, TypeError):
-            pass
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid rollback version.") from exc
+        actor = str(payload.get("actor", "admin")).strip() or "admin"
     elif "version" in request.query_params:
-        target_version = int(request.query_params["version"])
+        try:
+            target_version = int(request.query_params["version"])
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid rollback version.") from exc
+
+    if target_version < 1:
+        raise HTTPException(status_code=400, detail="target_version must be >= 1.")
 
     try:
         result = rollback_object(
@@ -743,6 +844,8 @@ async def api_rollback_object(object_key: str, request: Request) -> JSONResponse
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     return JSONResponse(status_code=200, content=result)
 
@@ -761,28 +864,31 @@ async def api_malware_scan_upload(request: Request) -> JSONResponse:
     raw_bytes = await upload.read()
     filename = getattr(upload, "filename", None) or "scan_sample.bin"
     declared_mime = getattr(upload, "content_type", None) or "application/octet-stream"
-    requested_key = str(form.get("object_key") or "").strip().lstrip("/")
-    object_key = requested_key or f"staging/{Path(filename).name}"
+    requested_key = str(form.get("object_key") or "").strip()
+    object_key = _validate_api_object_key(
+        requested_key if requested_key else f"staging/{Path(filename).name}"
+    )
+    auto_quarantine = bool(get_runtime_policy(db_path=db_path)["auto_quarantine"])
 
     try:
-        storage.upload_object(
-            object_key,
-            raw_bytes,
-            content_type=declared_mime,
-            metadata={"owner_actor": "malware-scanner-upload", "acl_summary": "private"},
-        )
+        with get_object_lock(object_key):
+            storage.upload_object(
+                object_key,
+                raw_bytes,
+                content_type=declared_mime,
+                metadata={"owner_actor": "malware-scanner-upload", "acl_summary": "private"},
+            )
+            result = scan_and_record(
+                object_key,
+                storage=storage,
+                auto_quarantine=auto_quarantine,
+                db_path=db_path,
+            )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    result = scan_and_record(
-        object_key,
-        storage=storage,
-        auto_quarantine=True,
-        db_path=db_path,
-    )
     if result["verdict"] != "CLEAN":
         record_audit_event(
-            event_type="MALWARE_QUARANTINED",
+            event_type="MALWARE_QUARANTINED" if result["quarantined"] else "MALWARE_DETECTED",
             actor="upload-guard",
             object_key=object_key,
             after_digest=result["sha256_digest"],
@@ -790,6 +896,7 @@ async def api_malware_scan_upload(request: Request) -> JSONResponse:
                 "verdict": result["verdict"],
                 "threat_name": result["threat_name"],
                 "true_mime_type": result["true_mime_type"],
+                "quarantined": result["quarantined"],
             },
             db_path=db_path,
         )
@@ -802,17 +909,33 @@ async def api_malware_scan_bucket(request: Request) -> JSONResponse:
     """Run a malware sweep across all active objects currently in the bucket."""
     db_path = _db_path_for(request)
     storage = _storage_for(request)
+    auto_quarantine = bool(get_runtime_policy(db_path=db_path)["auto_quarantine"])
 
     active_objects = storage.list_objects()
     results = [
         scan_and_record(
             obj["object_key"],
             storage=storage,
-            auto_quarantine=True,
+            auto_quarantine=auto_quarantine,
             db_path=db_path,
         )
         for obj in active_objects
     ]
+    for res in results:
+        if res["verdict"] != "CLEAN":
+            record_audit_event(
+                event_type="MALWARE_QUARANTINED" if res["quarantined"] else "MALWARE_DETECTED",
+                actor="bucket-scanner",
+                object_key=res["object_key"],
+                after_digest=res["sha256_digest"],
+                details={
+                    "verdict": res["verdict"],
+                    "threat_name": res["threat_name"],
+                    "true_mime_type": res["true_mime_type"],
+                    "quarantined": res["quarantined"],
+                },
+                db_path=db_path,
+            )
     infected = sum(1 for r in results if r["verdict"] == "INFECTED")
     suspicious = sum(1 for r in results if r["verdict"] == "SUSPICIOUS_HEURISTIC")
     clean = sum(1 for r in results if r["verdict"] == "CLEAN")
@@ -838,9 +961,14 @@ async def api_hash_benchmark(request: Request) -> JSONResponse:
     source_label = "inline"
 
     if "application/json" in content_type:
-        body = await request.json()
+        try:
+            body = await request.json()
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be a JSON object.")
         if body.get("object_key"):
-            key = str(body["object_key"]).lstrip("/")
+            key = _validate_api_object_key(str(body["object_key"]).lstrip("/"))
             source_label = key
             try:
                 payload = storage.download_object(key)
@@ -856,7 +984,7 @@ async def api_hash_benchmark(request: Request) -> JSONResponse:
             payload = await upload.read()
             source_label = getattr(upload, "filename", None) or "uploaded-file"
         elif form.get("object_key"):
-            key = str(form.get("object_key")).lstrip("/")
+            key = _validate_api_object_key(str(form.get("object_key")).lstrip("/"))
             source_label = key
             try:
                 payload = storage.download_object(key)
@@ -872,7 +1000,8 @@ async def api_hash_benchmark(request: Request) -> JSONResponse:
             detail="Provide a file upload, text payload, or object_key to benchmark.",
         )
 
-    results = compute_multi_algorithm_benchmark(io.BytesIO(payload))
+    db_path = _db_path_for(request)
+    results = compute_multi_algorithm_benchmark(io.BytesIO(payload), db_path=db_path)
     return JSONResponse(
         status_code=200,
         content={
@@ -931,28 +1060,70 @@ async def api_audit_export(request: Request) -> JSONResponse:
     )
 
 
+@app.get("/api/audit/forensic-report")
+async def api_audit_forensic_report(
+    request: Request,
+    object_key: Optional[str] = None,
+) -> JSONResponse:
+    """Export a self-contained forensic incident bundle (optionally filtered by key)."""
+    db_path = _db_path_for(request)
+    try:
+        report = build_forensic_report(object_key=object_key, db_path=db_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse(
+        status_code=200,
+        headers={
+            "Content-Disposition": 'attachment; filename="aegisfim-forensic-report.json"',
+            "Cache-Control": "no-store",
+        },
+        content=report,
+    )
+
+
 @app.post("/api/settings")
 async def api_update_settings(
     payload: SettingsUpdateRequest, request: Request
 ) -> JSONResponse:
-    """Persist configuration updates to ``system_settings`` and log audit event."""
+    """Persist configuration updates to ``system_settings`` and apply live."""
     db_path = _db_path_for(request)
     updates: Dict[str, str] = {}
+    storage_changed = False
 
     if payload.storage_backend is not None:
         backend = payload.storage_backend.strip().lower()
         if backend not in {"local", "minio", "s3"}:
             raise HTTPException(status_code=400, detail="Invalid storage_backend.")
         updates["storage_backend"] = backend
+        storage_changed = True
 
     if payload.s3_endpoint_url is not None:
-        updates["s3_endpoint_url"] = payload.s3_endpoint_url.strip()
+        updates["s3_endpoint_url"] = _validate_s3_endpoint_url(payload.s3_endpoint_url)
+        storage_changed = True
 
     if payload.s3_bucket_name is not None:
-        updates["s3_bucket_name"] = payload.s3_bucket_name.strip()
+        try:
+            updates["s3_bucket_name"] = validate_s3_bucket_name(payload.s3_bucket_name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        storage_changed = True
 
     if payload.local_vault_dir is not None:
-        updates["local_vault_dir"] = payload.local_vault_dir.strip()
+        prev_storage_ref = getattr(request.app.state, "storage", None) or getattr(
+            app.state, "storage", None
+        )
+        bucket_boundary = (
+            prev_storage_ref.bucket_dir
+            if prev_storage_ref is not None
+            else Path(settings.LOCAL_BUCKET_DIR)
+        )
+        try:
+            updates["local_vault_dir"] = validate_local_vault_dir(
+                payload.local_vault_dir, bucket_dir=bucket_boundary
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        storage_changed = True
 
     if payload.default_hash_algorithm is not None:
         alg = payload.default_hash_algorithm.strip().lower()
@@ -964,25 +1135,79 @@ async def api_update_settings(
         updates["default_hash_algorithm"] = alg
 
     if payload.chunk_size is not None:
-        if payload.chunk_size <= 0:
-            raise HTTPException(status_code=400, detail="chunk_size must be > 0.")
+        if not (MIN_CHUNK_SIZE_BYTES <= payload.chunk_size <= MAX_CHUNK_SIZE_BYTES):
+            raise HTTPException(
+                status_code=400,
+                detail=f"chunk_size must be between {MIN_CHUNK_SIZE_BYTES} and {MAX_CHUNK_SIZE_BYTES}.",
+            )
+        updates["chunk_size_bytes"] = str(payload.chunk_size)
         updates["chunk_size"] = str(payload.chunk_size)
 
     if payload.scan_interval_seconds is not None:
-        if payload.scan_interval_seconds < 5:
+        if not (
+            MIN_SCAN_INTERVAL_SECONDS
+            <= payload.scan_interval_seconds
+            <= MAX_SCAN_INTERVAL_SECONDS
+        ):
             raise HTTPException(
-                status_code=400, detail="scan_interval_seconds must be >= 5."
+                status_code=400,
+                detail=(
+                    f"scan_interval_seconds must be between {MIN_SCAN_INTERVAL_SECONDS} "
+                    f"and {MAX_SCAN_INTERVAL_SECONDS}."
+                ),
             )
         updates["scan_interval_seconds"] = str(payload.scan_interval_seconds)
 
     if payload.audit_retention_days is not None:
-        updates["audit_retention_days"] = payload.audit_retention_days.strip()
+        retention = payload.audit_retention_days.strip()
+        if retention not in ALLOWED_AUDIT_RETENTION_DAYS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"audit_retention_days must be one of {sorted(ALLOWED_AUDIT_RETENTION_DAYS)}.",
+            )
+        updates["audit_retention_days"] = retention
 
     if payload.auto_quarantine is not None:
         updates["auto_quarantine"] = "true" if payload.auto_quarantine else "false"
 
-    for key, value in updates.items():
-        set_system_setting(key, value, db_path=db_path)
+    current_policy = get_runtime_policy(db_path=db_path)
+    new_storage: Optional[StorageClient] = None
+    if storage_changed:
+        next_backend = updates.get("storage_backend", str(current_policy["storage_backend"]))
+        next_endpoint = updates.get("s3_endpoint_url", str(current_policy["s3_endpoint_url"]))
+        next_bucket = updates.get("s3_bucket_name", str(current_policy["s3_bucket_name"]))
+        next_vault = updates.get("local_vault_dir", str(current_policy["local_vault_dir"]))
+        try:
+            with _storage_swap_lock:
+                prev_storage = getattr(request.app.state, "storage", None) or getattr(
+                    app.state, "storage", None
+                )
+                new_storage = StorageClient(
+                    backend=next_backend,
+                    bucket_dir=prev_storage.bucket_dir if prev_storage is not None else None,
+                    vault_dir=(
+                        next_vault
+                        if "local_vault_dir" in updates or prev_storage is None
+                        else prev_storage.vault_dir
+                    ),
+                    bucket_name=next_bucket,
+                    endpoint_url=next_endpoint if next_backend == "minio" else None,
+                    db_path=db_path,
+                )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    set_system_settings_batch(updates, db_path=db_path)
+
+    if payload.scan_interval_seconds is not None:
+        reschedule_watcher(payload.scan_interval_seconds)
+
+    if new_storage is not None:
+        with _storage_swap_lock:
+            request.app.state.storage = new_storage
+            app.state.storage = new_storage
+
+    active_cfg = _build_active_config(db_path=db_path)
 
     audit_entry = record_audit_event(
         event_type="SETTINGS_UPDATED",
@@ -997,7 +1222,8 @@ async def api_update_settings(
         content={
             "status": "saved",
             "updated": updates,
-            "config": _build_active_config(db_path=db_path),
+            "config": active_cfg,
+            "scheduler": get_scheduler_status(),
             "audit_event_id": audit_entry["event_id"],
         },
     )
@@ -1019,4 +1245,4 @@ async def api_test_connection(request: Request) -> JSONResponse:
             },
         )
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail="Storage connection check failed.") from exc

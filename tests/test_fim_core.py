@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import sqlite3
 
 import pytest
 
@@ -64,8 +65,14 @@ def test_audit_chain_verification_and_tamper_detection(tmp_path: Path) -> None:
         "status": "INTACT",
     }
 
-    # Tamper directly with row 2 in SQLite
+    # Direct SQLite UPDATE/DELETE must be blocked by immutability triggers
+    with pytest.raises(sqlite3.DatabaseError, match="append-only"):
+        with get_db(db_file) as conn:
+            conn.execute("UPDATE audit_logs SET actor = 'hacker' WHERE id = 2")
+
+    # Simulate offline file tampering (bypassing triggers) and confirm chain detects it
     with get_db(db_file) as conn:
+        conn.execute("DROP TRIGGER IF EXISTS prevent_audit_logs_update")
         conn.execute("UPDATE audit_logs SET actor = 'hacker' WHERE id = 2")
 
     tampered = verify_audit_chain(db_path=db_file)

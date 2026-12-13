@@ -9,9 +9,9 @@ import hashlib
 import hmac
 from pathlib import Path
 import time
-from typing import Any, BinaryIO, Dict, List, Union
+from typing import Any, BinaryIO, Dict, List, Optional, Tuple, Union
 
-from app.config import settings
+from app.config import get_runtime_policy, settings
 
 SUPPORTED_ALGORITHMS = settings.SUPPORTED_ALGORITHMS
 
@@ -48,17 +48,41 @@ def _reset_stream_if_seekable(stream: BinaryIO) -> None:
         stream.seek(0)
 
 
+def _resolve_hashing_policy(
+    algorithm: Optional[str],
+    chunk_size: Optional[int],
+    db_path: Optional[str],
+) -> Tuple[str, int]:
+    """Resolve and validate hashing algorithm and chunk size with minimal DB I/O."""
+    if algorithm is None or chunk_size is None:
+        policy = get_runtime_policy(db_path=db_path)
+        raw_alg = policy["default_hash_algorithm"] if algorithm is None else algorithm
+        resolved_chunk = (
+            int(policy["chunk_size_bytes"]) if chunk_size is None else chunk_size
+        )
+    else:
+        raw_alg = algorithm
+        resolved_chunk = chunk_size
+
+    if resolved_chunk <= 0:
+        raise ValueError("chunk_size must be a positive integer.")
+    return _validate_algorithm(raw_alg), resolved_chunk
+
+
 def compute_stream_hash(
     stream: BinaryIO,
-    algorithm: str = "sha512",
-    chunk_size: int = 65536,
+    algorithm: Optional[str] = None,
+    chunk_size: Optional[int] = None,
+    db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Compute a cryptographic hex digest by streaming chunks from a binary stream.
 
     Args:
         stream: Readable binary stream to hash.
-        algorithm: One of ``"sha256"``, ``"sha512"``, or ``"blake2b"``.
-        chunk_size: Read buffer size in bytes (default 64 KB).
+        algorithm: One of ``"sha256"``, ``"sha512"``, or ``"blake2b"`` (defaults
+            to the active runtime policy).
+        chunk_size: Read buffer size in bytes (defaults to active runtime policy).
+        db_path: Optional SQLite path for resolving runtime policy overrides.
 
     Returns:
         Dictionary containing ``algorithm``, ``digest``, ``bit_length``,
@@ -67,10 +91,7 @@ def compute_stream_hash(
     Raises:
         ValueError: If ``algorithm`` is unsupported or ``chunk_size`` <= 0.
     """
-    if chunk_size <= 0:
-        raise ValueError("chunk_size must be a positive integer.")
-
-    alg = _validate_algorithm(algorithm)
+    alg, resolved_chunk = _resolve_hashing_policy(algorithm, chunk_size, db_path)
     hasher = _ALGORITHM_METADATA[alg]["factory"]()
 
     _reset_stream_if_seekable(stream)
@@ -78,7 +99,7 @@ def compute_stream_hash(
     total_bytes = 0
     start = time.perf_counter()
     while True:
-        chunk = stream.read(chunk_size)
+        chunk = stream.read(resolved_chunk)
         if not chunk:
             break
         hasher.update(chunk)
@@ -97,27 +118,33 @@ def compute_stream_hash(
 
 def compute_file_hash(
     file_path: Union[str, Path],
-    algorithm: str = "sha512",
-    chunk_size: int = 65536,
+    algorithm: Optional[str] = None,
+    chunk_size: Optional[int] = None,
+    db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Open a local file in binary mode and compute its streaming hash."""
     path = Path(file_path)
     with path.open("rb") as handle:
-        return compute_stream_hash(handle, algorithm=algorithm, chunk_size=chunk_size)
+        return compute_stream_hash(
+            handle, algorithm=algorithm, chunk_size=chunk_size, db_path=db_path
+        )
 
 
 def compute_multi_algorithm_benchmark(
     stream: BinaryIO,
-    chunk_size: int = 65536,
+    chunk_size: Optional[int] = None,
+    db_path: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Compute SHA-256, SHA-512, and BLAKE2b in a single streaming pass.
 
     Updates all three hash objects per chunk to avoid reading the stream
     multiple times, and reports per-algorithm timing, throughput (MB/s),
-    bit length, security tier, and active policy status.
+    bit length, security tier, and active runtime policy status.
     """
-    if chunk_size <= 0:
-        raise ValueError("chunk_size must be a positive integer.")
+    policy = get_runtime_policy(db_path=db_path)
+    _, resolved_chunk = _resolve_hashing_policy(
+        policy["default_hash_algorithm"], chunk_size, db_path
+    )
 
     _reset_stream_if_seekable(stream)
 
@@ -128,7 +155,7 @@ def compute_multi_algorithm_benchmark(
     total_bytes = 0
 
     while True:
-        chunk = stream.read(chunk_size)
+        chunk = stream.read(resolved_chunk)
         if not chunk:
             break
         total_bytes += len(chunk)
@@ -137,7 +164,7 @@ def compute_multi_algorithm_benchmark(
             hashers[alg].update(chunk)
             elapsed_seconds[alg] += time.perf_counter() - t0
 
-    active_policy = settings.DEFAULT_HASH_ALGORITHM.lower()
+    active_policy = str(policy["default_hash_algorithm"]).lower()
     results: List[Dict[str, Any]] = []
     for alg in SUPPORTED_ALGORITHMS:
         t0 = time.perf_counter()
