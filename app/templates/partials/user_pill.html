@@ -1,0 +1,16 @@
+{% if current_user %}
+<div class="hidden md:inline-flex items-center gap-xs px-sm py-xs rounded-full bg-surface-subtle border border-border shrink-0">
+  <span class="font-mono text-mono-sm text-on-surface max-w-[140px] truncate" title="{{ current_user.email }}">{{ current_user.email }}</span>
+  <span class="px-xs py-0.5 rounded-full bg-primary text-on-primary font-label text-[10px] font-semibold tracking-wide">{{ current_user.role }}</span>
+</div>
+<button
+  id="aegis-logout-btn"
+  type="button"
+  aria-label="Sign out"
+  title="Sign out"
+  class="inline-flex items-center justify-center gap-xs px-sm py-xs rounded-full bg-surface border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-subtle font-label text-label-sm transition-colors shrink-0"
+>
+  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">logout</span>
+  <span class="hidden xl:inline">Logout</span>
+</button>
+{% endif %}

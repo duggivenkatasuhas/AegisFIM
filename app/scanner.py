@@ -20,6 +20,7 @@ from app.database import (
     upsert_monitored_object,
 )
 from app.locks import get_object_lock
+from app.notifications import emit_notification_best_effort
 from app.storage import StorageClient, get_storage_client
 
 EICAR_SIGNATURE = (
@@ -329,6 +330,30 @@ def scan_and_record(
             if existing is not None:
                 existing["status"] = "QUARANTINED"
                 upsert_monitored_object(existing, db_path=db_path)
+
+        if result["verdict"] != "CLEAN":
+            if quarantined:
+                notif_event = "MALWARE_QUARANTINED"
+                notif_sev = "CRITICAL"
+            elif result["verdict"] == "INFECTED":
+                notif_event = "MALWARE_DETECTED"
+                notif_sev = "CRITICAL"
+            else:
+                notif_event = "SUSPICIOUS_HEURISTIC"
+                notif_sev = "HIGH"
+
+            emit_notification_best_effort(
+                event_type=notif_event,
+                title=f"Threat Scan Alert ({result['verdict']}): {safe_key}",
+                message=(
+                    f"{result['threat_name'] or result['verdict']} detected "
+                    f"(true MIME {result['true_mime_type']}, entropy {result['entropy_score']})."
+                ),
+                severity=notif_sev,
+                object_key=safe_key,
+                dedup_key=f"malware:{safe_key}:{notif_event}",
+                db_path=db_path,
+            )
 
         return {
             **result,

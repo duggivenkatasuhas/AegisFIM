@@ -140,8 +140,8 @@ def validate_security_config(
             )
 
 
-def _is_forbidden_ssrf_ip(ip_str: str, *, allow_loopback: bool) -> bool:
-    """Return True if an IP literal is link-local, metadata, private, or tunneled."""
+def _is_always_forbidden_ssrf_ip(ip_str: str) -> bool:
+    """Return True if an IP literal is link-local, metadata, reserved, CGNAT, or NAT64."""
     base = ip_str.split("%", 1)[0]
     ip_obj = ipaddress.ip_address(base)
     candidates = [ip_obj]
@@ -165,6 +165,25 @@ def _is_forbidden_ssrf_ip(ip_str: str, *, allow_loopback: bool) -> bool:
             return True
         if isinstance(candidate, ipaddress.IPv6Address) and candidate in _NAT64_NET:
             return True
+    return False
+
+
+def _is_forbidden_ssrf_ip(ip_str: str, *, allow_loopback: bool) -> bool:
+    """Return True if an IP literal is forbidden for outbound SSRF targets."""
+    if _is_always_forbidden_ssrf_ip(ip_str):
+        return True
+    base = ip_str.split("%", 1)[0]
+    ip_obj = ipaddress.ip_address(base)
+    candidates = [ip_obj]
+    for attr in ("ipv4_mapped", "sixtofour"):
+        nested = getattr(ip_obj, attr, None)
+        if nested is not None:
+            candidates.append(nested)
+    teredo = getattr(ip_obj, "teredo", None)
+    if teredo is not None:
+        candidates.extend(teredo)
+
+    for candidate in candidates:
         if candidate.is_loopback:
             if not allow_loopback:
                 return True
@@ -174,13 +193,16 @@ def _is_forbidden_ssrf_ip(ip_str: str, *, allow_loopback: bool) -> bool:
 
 
 def _looks_like_noncanonical_ip(host: str) -> bool:
-    """Detect integer, hex, or zero-padded octal IPv4 forms bypassed by ip_address()."""
-    if host.isdigit() or host.startswith("0x"):
+    """Detect integer, hex, octal, or short-form IPv4 forms bypassed by ip_address()."""
+    stripped = host.rstrip(".")
+    if not stripped:
         return True
-    parts = host.split(".")
-    if len(parts) in {2, 3, 4} and all(
-        part.isdigit() or part.startswith("0x") for part in parts
-    ):
+    if stripped.isdigit() or stripped.startswith("0x"):
+        return True
+    parts = stripped.split(".")
+    if all(part.isdigit() or part.startswith("0x") for part in parts):
+        if len(parts) != 4:
+            return True
         if any(
             part.startswith("0x") or (len(part) > 1 and part.startswith("0"))
             for part in parts
@@ -192,9 +214,11 @@ def _looks_like_noncanonical_ip(host: str) -> bool:
 def validate_s3_endpoint_url(url: str) -> str:
     """Validate an S3/MinIO endpoint URL against SSRF and insecure remote HTTP."""
     cleaned = url.strip()
+    if any(ch.isspace() or ord(ch) < 32 for ch in cleaned) or "\\" in cleaned:
+        raise ValueError("Invalid s3_endpoint_url.")
     parsed = urlparse(cleaned)
     scheme = parsed.scheme.lower()
-    host = (parsed.hostname or "").strip().lower()
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
 
     if (
         scheme not in {"http", "https"}
@@ -206,6 +230,10 @@ def validate_s3_endpoint_url(url: str) -> str:
         or parsed.path not in {"", "/"}
     ):
         raise ValueError("Invalid s3_endpoint_url.")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid s3_endpoint_url port.") from exc
 
     if "%" in host or _looks_like_noncanonical_ip(host):
         raise ValueError("Forbidden s3_endpoint_url host format.")
@@ -243,6 +271,73 @@ def validate_s3_endpoint_url(url: str) -> str:
             resolved_ip = str(info[4][0])
             if _is_forbidden_ssrf_ip(resolved_ip, allow_loopback=False):
                 raise ValueError("Forbidden s3_endpoint_url resolved IP.")
+
+    return cleaned
+
+
+def validate_webhook_url(url: str) -> str:
+    """Validate a notification webhook URL against SSRF and insecure endpoints."""
+    cleaned = url.strip()
+    if any(ch.isspace() or ord(ch) < 32 for ch in cleaned) or "\\" in cleaned:
+        raise ValueError("Invalid webhook_url.")
+    parsed = urlparse(cleaned)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+
+    if (
+        scheme not in {"http", "https"}
+        or not host
+        or parsed.username is not None
+        or parsed.password is not None
+        or bool(parsed.fragment)
+    ):
+        raise ValueError("Invalid webhook_url.")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid webhook_url port.") from exc
+
+    if "%" in host or _looks_like_noncanonical_ip(host):
+        raise ValueError("Forbidden webhook_url host format.")
+
+    if host in {"metadata.google.internal", "metadata", "instance-data"} or host.endswith(
+        (".internal", ".local")
+    ):
+        raise ValueError("Forbidden webhook_url host.")
+
+    allowlist_raw = os.getenv("AEGIS_WEBHOOK_ALLOWLIST", "")
+    allowlisted_hosts = {
+        h.strip().lower().rstrip(".") for h in allowlist_raw.split(",") if h.strip()
+    }
+    is_allowlisted = host in allowlisted_hosts
+
+    if scheme == "http" and not is_allowlisted:
+        raise ValueError(
+            "Webhook URLs must use HTTPS unless explicitly allowlisted in AEGIS_WEBHOOK_ALLOWLIST."
+        )
+
+    try:
+        if _is_always_forbidden_ssrf_ip(host):
+            raise ValueError("Forbidden webhook_url link-local or metadata host.")
+        if _is_forbidden_ssrf_ip(host, allow_loopback=False) and not is_allowlisted:
+            raise ValueError("Forbidden webhook_url private or link-local host.")
+    except ValueError as exc:
+        if "Forbidden webhook_url" in str(exc):
+            raise
+
+    try:
+        addr_infos = socket.getaddrinfo(
+            host, parsed.port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM
+        )
+    except socket.gaierror:
+        addr_infos = []
+
+    for info in addr_infos:
+        resolved_ip = str(info[4][0])
+        if _is_always_forbidden_ssrf_ip(resolved_ip):
+            raise ValueError("Forbidden webhook_url resolved metadata/link-local IP.")
+        if _is_forbidden_ssrf_ip(resolved_ip, allow_loopback=False) and not is_allowlisted:
+            raise ValueError("Forbidden webhook_url resolved IP.")
 
     return cleaned
 

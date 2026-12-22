@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from app.audit import build_forensic_report
+from app.auth import DEV_ADMIN_EMAIL, get_dev_admin_password
 from app.config import DEFAULT_DEV_HMAC_KEY, get_runtime_policy, validate_security_config
 from app.database import get_monitored_object
 from app.hashing import compute_multi_algorithm_benchmark
@@ -33,6 +34,12 @@ def isolated_client(tmp_path: Path):
     app.state.storage = storage
     try:
         with TestClient(app) as client:
+            login_resp = client.post(
+                "/api/auth/login",
+                json={"email": DEV_ADMIN_EMAIL, "password": get_dev_admin_password()},
+            )
+            assert login_resp.status_code == 200
+            client.headers["X-CSRF-Token"] = login_resp.json()["csrf_token"]
             yield client, db_file, storage
     finally:
         stop_scheduler()

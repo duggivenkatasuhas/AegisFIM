@@ -89,12 +89,89 @@ CREATE TABLE IF NOT EXISTS system_settings (
     updated_at_utc TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    created_at_utc TEXT NOT NULL,
+    severity TEXT NOT NULL CHECK (
+        severity IN ('CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO')
+    ),
+    event_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    object_key TEXT NOT NULL DEFAULT '',
+    dedup_key TEXT NOT NULL DEFAULT '',
+    is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)),
+    read_at_utc TEXT NOT NULL DEFAULT '',
+    metadata_json TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS notification_preferences (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    in_app_enabled INTEGER NOT NULL DEFAULT 1 CHECK (in_app_enabled IN (0, 1)),
+    webhook_enabled INTEGER NOT NULL DEFAULT 0 CHECK (webhook_enabled IN (0, 1)),
+    webhook_url TEXT NOT NULL DEFAULT '',
+    min_severity TEXT NOT NULL DEFAULT 'INFO' CHECK (
+        min_severity IN ('CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO')
+    ),
+    dedup_window_seconds INTEGER NOT NULL DEFAULT 60 CHECK (
+        dedup_window_seconds BETWEEN 0 AND 86400
+    ),
+    updated_at_utc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notification_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    notification_id TEXT NOT NULL,
+    channel TEXT NOT NULL CHECK (channel IN ('in_app', 'sse', 'webhook')),
+    target TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('DELIVERED', 'FAILED', 'SKIPPED')),
+    attempt_count INTEGER NOT NULL DEFAULT 1,
+    http_status INTEGER,
+    error_message TEXT NOT NULL DEFAULT '',
+    delivered_at_utc TEXT NOT NULL,
+    FOREIGN KEY (notification_id) REFERENCES notifications(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    full_name TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (
+        role IN ('ADMIN', 'ANALYST', 'AUDITOR', 'READ_ONLY')
+    ),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_at_utc TEXT NOT NULL,
+    last_login_utc TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    csrf_token TEXT NOT NULL,
+    expires_at_utc TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_object_versions_key
     ON object_versions(object_key, version_number DESC);
 CREATE INDEX IF NOT EXISTS idx_malware_scans_key
     ON malware_scans(object_key, scanned_at_utc DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_ts
     ON audit_logs(timestamp_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_created
+    ON notifications(created_at_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_unread
+    ON notifications(is_read, created_at_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_dedup
+    ON notifications(dedup_key, created_at_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_notification_deliveries_nid
+    ON notification_deliveries(notification_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_user_id
+    ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires
+    ON sessions(expires_at_utc);
 
 CREATE TRIGGER IF NOT EXISTS prevent_audit_logs_update
 BEFORE UPDATE ON audit_logs
@@ -456,3 +533,482 @@ def list_system_settings(db_path: Optional[str] = None) -> Dict[str, str]:
             "SELECT key, value FROM system_settings ORDER BY key ASC"
         ).fetchall()
     return {str(row["key"]): str(row["value"]) for row in rows}
+
+
+def insert_notification(
+    record: Dict[str, Any],
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Insert a notification record and return the stored row."""
+    sql = """
+    INSERT INTO notifications (
+        id, created_at_utc, severity, event_type, title, message,
+        object_key, dedup_key, is_read, read_at_utc, metadata_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+    params = (
+        record["id"],
+        record.get("created_at_utc", _utc_now_iso()),
+        str(record.get("severity", "INFO")).upper(),
+        record["event_type"],
+        record["title"],
+        record["message"],
+        record.get("object_key", ""),
+        record.get("dedup_key", ""),
+        1 if record.get("is_read", False) else 0,
+        record.get("read_at_utc", ""),
+        _serialize_json(record.get("metadata_json", {})),
+    )
+    with get_db(db_path) as conn:
+        conn.execute(sql, params)
+        row = conn.execute(
+            "SELECT * FROM notifications WHERE id = ?",
+            (record["id"],),
+        ).fetchone()
+    assert row is not None
+    return dict(row)
+
+
+def find_recent_notification_by_dedup_key(
+    dedup_key: str,
+    cutoff_utc: str,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Return the newest notification matching ``dedup_key`` at or after ``cutoff_utc``."""
+    if not dedup_key:
+        return None
+    with get_db(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT * FROM notifications
+            WHERE dedup_key = ? AND created_at_utc >= ?
+            ORDER BY created_at_utc DESC
+            LIMIT 1
+            """,
+            (dedup_key, cutoff_utc),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def list_notifications(
+    unread_only: bool = False,
+    severity: Optional[str] = None,
+    limit: int = 50,
+    db_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """List notifications newest-first with optional unread and severity filters."""
+    clauses: List[str] = []
+    params: List[Any] = []
+    if unread_only:
+        clauses.append("is_read = 0")
+    if severity is not None:
+        clauses.append("severity = ?")
+        params.append(severity.strip().upper())
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    query = (
+        f"SELECT * FROM notifications {where_sql} "
+        "ORDER BY created_at_utc DESC, rowid DESC LIMIT ?"
+    )
+    params.append(max(1, min(int(limit), 500)))
+    with get_db(db_path) as conn:
+        rows = conn.execute(query, params).fetchall()
+    return [dict(row) for row in rows]
+
+
+def count_unread_notifications(db_path: Optional[str] = None) -> int:
+    """Return the total number of unread notifications."""
+    with get_db(db_path) as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM notifications WHERE is_read = 0"
+        ).fetchone()
+    return int(row["cnt"]) if row is not None else 0
+
+
+def mark_notification_read(
+    notification_id: str,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Mark a single notification as read and return the updated row, or None."""
+    now_iso = _utc_now_iso()
+    with get_db(db_path) as conn:
+        conn.execute(
+            """
+            UPDATE notifications
+            SET is_read = 1,
+                read_at_utc = CASE WHEN read_at_utc = '' THEN ? ELSE read_at_utc END
+            WHERE id = ?
+            """,
+            (now_iso, notification_id),
+        )
+        row = conn.execute(
+            "SELECT * FROM notifications WHERE id = ?",
+            (notification_id,),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def mark_all_notifications_read(db_path: Optional[str] = None) -> int:
+    """Mark all unread notifications as read and return the number updated."""
+    now_iso = _utc_now_iso()
+    with get_db(db_path) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE notifications
+            SET is_read = 1, read_at_utc = ?
+            WHERE is_read = 0
+            """,
+            (now_iso,),
+        )
+    return int(cursor.rowcount)
+
+
+def get_notification_preferences(db_path: Optional[str] = None) -> Dict[str, Any]:
+    """Return singleton notification preferences with safe defaults."""
+    with get_db(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM notification_preferences WHERE id = 1"
+        ).fetchone()
+    if row is None:
+        return {
+            "id": 1,
+            "in_app_enabled": True,
+            "webhook_enabled": False,
+            "webhook_url": "",
+            "min_severity": "INFO",
+            "dedup_window_seconds": 60,
+            "updated_at_utc": "",
+        }
+    data = dict(row)
+    data["in_app_enabled"] = bool(data["in_app_enabled"])
+    data["webhook_enabled"] = bool(data["webhook_enabled"])
+    return data
+
+
+def upsert_notification_preferences(
+    prefs: Dict[str, Any],
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Persist singleton notification preferences."""
+    now_iso = _utc_now_iso()
+    sql = """
+    INSERT INTO notification_preferences (
+        id, in_app_enabled, webhook_enabled, webhook_url,
+        min_severity, dedup_window_seconds, updated_at_utc
+    ) VALUES (1, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+        in_app_enabled = excluded.in_app_enabled,
+        webhook_enabled = excluded.webhook_enabled,
+        webhook_url = excluded.webhook_url,
+        min_severity = excluded.min_severity,
+        dedup_window_seconds = excluded.dedup_window_seconds,
+        updated_at_utc = excluded.updated_at_utc
+    """
+    params = (
+        1 if prefs.get("in_app_enabled", True) else 0,
+        1 if prefs.get("webhook_enabled", False) else 0,
+        str(prefs.get("webhook_url", "")),
+        str(prefs.get("min_severity", "LOW")).upper(),
+        int(prefs.get("dedup_window_seconds", 60)),
+        now_iso,
+    )
+    with get_db(db_path) as conn:
+        conn.execute(sql, params)
+    return get_notification_preferences(db_path=db_path)
+
+
+def insert_notification_delivery(
+    record: Dict[str, Any],
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Record a notification delivery attempt across in_app, sse, or webhook."""
+    sql = """
+    INSERT INTO notification_deliveries (
+        notification_id, channel, target, status, attempt_count,
+        http_status, error_message, delivered_at_utc
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """
+    params = (
+        record["notification_id"],
+        record["channel"],
+        record.get("target", ""),
+        record["status"],
+        int(record.get("attempt_count", 1)),
+        record.get("http_status"),
+        record.get("error_message", ""),
+        record.get("delivered_at_utc", _utc_now_iso()),
+    )
+    with get_db(db_path) as conn:
+        cursor = conn.execute(sql, params)
+        row = conn.execute(
+            "SELECT * FROM notification_deliveries WHERE id = ?",
+            (cursor.lastrowid,),
+        ).fetchone()
+    assert row is not None
+    return dict(row)
+
+
+def create_notification_atomic(
+    record: Dict[str, Any],
+    *,
+    dedup_key: str,
+    cutoff_utc: Optional[str],
+    in_app_status: str,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Atomically check dedup_key, insert notification + in_app delivery, and count unread."""
+    with get_db(db_path, immediate=True) as conn:
+        if dedup_key and cutoff_utc is not None:
+            existing = conn.execute(
+                """
+                SELECT * FROM notifications
+                WHERE dedup_key = ? AND created_at_utc >= ?
+                ORDER BY created_at_utc DESC
+                LIMIT 1
+                """,
+                (dedup_key, cutoff_utc),
+            ).fetchone()
+            if existing is not None:
+                return {**dict(existing), "deduplicated": True}
+
+        conn.execute(
+            """
+            INSERT INTO notifications (
+                id, created_at_utc, severity, event_type, title, message,
+                object_key, dedup_key, is_read, read_at_utc, metadata_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record["id"],
+                record["created_at_utc"],
+                str(record["severity"]).upper(),
+                record["event_type"],
+                record["title"],
+                record["message"],
+                record.get("object_key", ""),
+                dedup_key,
+                0,
+                "",
+                _serialize_json(record.get("metadata_json", {})),
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO notification_deliveries (
+                notification_id, channel, target, status, attempt_count,
+                http_status, error_message, delivered_at_utc
+            ) VALUES (?, 'in_app', 'drawer', ?, 1, NULL, '', ?)
+            """,
+            (record["id"], in_app_status, record["created_at_utc"]),
+        )
+        row = conn.execute(
+            "SELECT * FROM notifications WHERE id = ?",
+            (record["id"],),
+        ).fetchone()
+        unread_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM notifications WHERE is_read = 0"
+        ).fetchone()
+    assert row is not None
+    return {
+        **dict(row),
+        "deduplicated": False,
+        "unread_count": int(unread_row["cnt"]) if unread_row is not None else 0,
+    }
+
+
+def list_notification_deliveries(
+    notification_id: str,
+    db_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Return all delivery records for a given notification ID."""
+    with get_db(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM notification_deliveries
+            WHERE notification_id = ?
+            ORDER BY id ASC
+            """,
+            (notification_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+_SAFE_USER_COLS = (
+    "id, email, full_name, role, is_active, created_at_utc, last_login_utc"
+)
+
+
+def _normalize_user_row(row: Any) -> Dict[str, Any]:
+    """Convert a SQLite user row to a consistent safe dictionary."""
+    data = dict(row)
+    data["is_active"] = bool(data.get("is_active", 0))
+    return data
+
+
+def insert_user(
+    record: Dict[str, Any],
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Create a user account and return its safe public projection."""
+    now_iso = record.get("created_at_utc", _utc_now_iso())
+    with get_db(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO users (
+                id, email, full_name, password_hash, role,
+                is_active, created_at_utc, last_login_utc
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record["id"],
+                record["email"].strip().lower(),
+                record.get("full_name", "").strip(),
+                record["password_hash"],
+                record["role"].strip().upper(),
+                1 if record.get("is_active", True) else 0,
+                now_iso,
+                record.get("last_login_utc", ""),
+            ),
+        )
+        row = conn.execute(
+            f"SELECT {_SAFE_USER_COLS} FROM users WHERE id = ?",
+            (record["id"],),
+        ).fetchone()
+    assert row is not None
+    return _normalize_user_row(row)
+
+
+def get_user_by_email(
+    email: str,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Retrieve a user record (including password_hash for verification) by email."""
+    with get_db(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM users WHERE email = ?",
+            (email.strip().lower(),),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def get_user_by_id(
+    user_id: str,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Retrieve a safe public user projection by ID."""
+    with get_db(db_path) as conn:
+        row = conn.execute(
+            f"SELECT {_SAFE_USER_COLS} FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    return _normalize_user_row(row) if row is not None else None
+
+
+def list_users(db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """List all user accounts without exposing password hashes."""
+    with get_db(db_path) as conn:
+        rows = conn.execute(
+            f"SELECT {_SAFE_USER_COLS} FROM users ORDER BY created_at_utc ASC"
+        ).fetchall()
+    return [_normalize_user_row(row) for row in rows]
+
+
+def count_users(db_path: Optional[str] = None) -> int:
+    """Return the total number of registered user accounts."""
+    with get_db(db_path) as conn:
+        row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+    return int(row["cnt"]) if row is not None else 0
+
+
+def update_user_last_login(
+    user_id: str,
+    db_path: Optional[str] = None,
+) -> None:
+    """Record the latest successful login timestamp for a user."""
+    with get_db(db_path) as conn:
+        conn.execute(
+            "UPDATE users SET last_login_utc = ? WHERE id = ?",
+            (_utc_now_iso(), user_id),
+        )
+
+
+def update_user_password(
+    user_id: str,
+    password_hash: str,
+    db_path: Optional[str] = None,
+) -> None:
+    """Update a user's scrypt password hash in SQLite."""
+    with get_db(db_path) as conn:
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (password_hash, user_id),
+        )
+
+
+def insert_session(
+    record: Dict[str, Any],
+    db_path: Optional[str] = None,
+) -> None:
+    """Store a hashed opaque session token and its bound CSRF token."""
+    with get_db(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO sessions (
+                token_hash, user_id, csrf_token, expires_at_utc, created_at_utc
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                record["token_hash"],
+                record["user_id"],
+                record["csrf_token"],
+                record["expires_at_utc"],
+                record.get("created_at_utc", _utc_now_iso()),
+            ),
+        )
+
+
+def get_session_with_user(
+    token_hash: str,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Look up a session and its associated active user (without password_hash)."""
+    with get_db(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT
+                s.token_hash,
+                s.csrf_token,
+                s.expires_at_utc,
+                u.id AS user_id,
+                u.email,
+                u.full_name,
+                u.role,
+                u.is_active,
+                u.created_at_utc,
+                u.last_login_utc
+            FROM sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.token_hash = ?
+            """,
+            (token_hash,),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def delete_session(
+    token_hash: str,
+    db_path: Optional[str] = None,
+) -> None:
+    """Invalidate a session by deleting its hashed token."""
+    with get_db(db_path) as conn:
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+
+
+def delete_expired_sessions(
+    now_iso: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> None:
+    """Purge all sessions whose expiration timestamp has passed."""
+    cutoff = now_iso or _utc_now_iso()
+    with get_db(db_path) as conn:
+        conn.execute("DELETE FROM sessions WHERE expires_at_utc <= ?", (cutoff,))

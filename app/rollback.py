@@ -20,6 +20,7 @@ from app.database import (
 )
 from app.hashing import compute_stream_hash
 from app.locks import get_object_lock
+from app.notifications import emit_notification_best_effort
 from app.storage import StorageClient, get_storage_client
 
 
@@ -59,6 +60,24 @@ def rollback_object(
             db_path=db_path,
         )
         if not hmac.compare_digest(pre_hash["digest"].lower(), expected_digest):
+            record_audit_event(
+                event_type="ROLLBACK_FAILED",
+                actor=actor,
+                object_key=object_key,
+                before_digest=expected_digest,
+                after_digest=pre_hash["digest"],
+                details={"stage": "pre_restore", "target_version": target_version},
+                db_path=db_path,
+            )
+            emit_notification_best_effort(
+                event_type="ROLLBACK_FAILED",
+                title=f"Rollback Failed: {object_key}",
+                message=f"Pre-restore vault snapshot integrity check failed for v{target_version}.",
+                severity="CRITICAL",
+                object_key=object_key,
+                dedup_key=f"rollback_fail_pre:{object_key}",
+                db_path=db_path,
+            )
             raise ValueError("Vault snapshot integrity check failed")
 
         # Reconstruct original metadata safely for upload
@@ -93,6 +112,24 @@ def rollback_object(
             db_path=db_path,
         )
         if not hmac.compare_digest(post_hash["digest"].lower(), expected_digest):
+            record_audit_event(
+                event_type="ROLLBACK_FAILED",
+                actor=actor,
+                object_key=object_key,
+                before_digest=expected_digest,
+                after_digest=post_hash["digest"],
+                details={"stage": "post_restore", "target_version": target_version},
+                db_path=db_path,
+            )
+            emit_notification_best_effort(
+                event_type="ROLLBACK_FAILED",
+                title=f"Rollback Failed: {object_key}",
+                message=f"Post-restore integrity verification failed for '{object_key}'.",
+                severity="CRITICAL",
+                object_key=object_key,
+                dedup_key=f"rollback_fail_post:{object_key}",
+                db_path=db_path,
+            )
             raise RuntimeError(
                 f"Post-restore integrity verification failed for '{object_key}'."
             )
@@ -137,6 +174,18 @@ def rollback_object(
                 "pre_restore_verified": True,
                 "post_restore_verified": True,
             },
+            db_path=db_path,
+        )
+
+        emit_notification_best_effort(
+            event_type="ROLLBACK_COMPLETED",
+            title=f"Safe Rollback Completed: {object_key}",
+            message=(
+                f"Restored trusted v{target_version} by '{actor}' with pre/post digest parity."
+            ),
+            severity="INFO",
+            object_key=object_key,
+            dedup_key=f"rollback_ok:{object_key}:v{target_version}",
             db_path=db_path,
         )
 

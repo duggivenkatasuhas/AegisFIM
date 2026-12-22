@@ -25,6 +25,7 @@ from app.database import (
 from app.hashing import _validate_algorithm, compare_digests, compute_stream_hash
 from app.locks import get_object_lock
 from app.metadata import compare_metadata, extract_metadata_snapshot
+from app.notifications import emit_notification_best_effort
 from app.scanner import scan_and_record
 from app.storage import StorageClient, get_storage_client
 
@@ -257,6 +258,15 @@ def verify_object_integrity(
                 details={"bucket_name": baseline["bucket_name"]},
                 db_path=db_path,
             )
+            emit_notification_best_effort(
+                event_type="OBJECT_MISSING",
+                title=f"Monitored Object Missing: {safe_key}",
+                message=f"Object '{safe_key}' is no longer present in bucket '{baseline['bucket_name']}'.",
+                severity="CRITICAL",
+                object_key=safe_key,
+                dedup_key=f"missing:{safe_key}",
+                db_path=db_path,
+            )
             return {
                 "object_key": safe_key,
                 "status": "MISSING",
@@ -336,6 +346,33 @@ def verify_object_integrity(
             },
             db_path=db_path,
         )
+
+        if new_status == "TAMPERED":
+            emit_notification_best_effort(
+                event_type="TAMPER_DETECTED",
+                title=f"Integrity Tamper Detected: {safe_key}",
+                message=(
+                    f"Cryptographic digest mismatch ({baseline['algorithm'].upper()}); "
+                    f"bit similarity {digest_cmp['bit_similarity_pct']}%."
+                ),
+                severity="CRITICAL",
+                object_key=safe_key,
+                dedup_key=f"tamper:{safe_key}",
+                db_path=db_path,
+            )
+        elif new_status == "METADATA_DRIFT":
+            changed_names = ", ".join(
+                str(c.get("field", "")) for c in meta_cmp["changed_fields"]
+            )
+            emit_notification_best_effort(
+                event_type="METADATA_DRIFT",
+                title=f"Security Metadata Drift: {safe_key}",
+                message=f"Security-sensitive metadata changed: {changed_names or 'unknown'}.",
+                severity="HIGH",
+                object_key=safe_key,
+                dedup_key=f"drift:{safe_key}",
+                db_path=db_path,
+            )
 
         return {
             "object_key": safe_key,

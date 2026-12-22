@@ -5,6 +5,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 import pytest
 
+from app.auth import DEV_ADMIN_EMAIL, get_dev_admin_password
 from app.main import app
 from app.scanner import EICAR_SIGNATURE
 from app.scheduler import get_scheduler_status
@@ -24,6 +25,12 @@ def e2e_client(tmp_path: Path):
     app.state.storage = storage
     try:
         with TestClient(app) as client:
+            login_resp = client.post(
+                "/api/auth/login",
+                json={"email": DEV_ADMIN_EMAIL, "password": get_dev_admin_password()},
+            )
+            assert login_resp.status_code == 200
+            client.headers["X-CSRF-Token"] = login_resp.json()["csrf_token"]
             yield client
     finally:
         app.state.db_path = None

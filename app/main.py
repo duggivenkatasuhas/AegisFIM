@@ -1,24 +1,50 @@
 """FastAPI application entrypoint, seeding, API endpoints, and UI wiring for AegisFIM."""
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import aclosing, asynccontextmanager
+from datetime import datetime, timezone
 import io
 import json
 import os
 from pathlib import Path
+import re
+import sqlite3
 import threading
+import time
 from typing import Any, AsyncIterator, Dict, List, Optional
+from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from app.audit import (
     build_forensic_report,
     list_audit_events,
     record_audit_event,
     verify_audit_chain,
+)
+from app.auth import (
+    DUMMY_SCRYPT_HASH,
+    SESSION_COOKIE_NAME,
+    VALID_ROLES,
+    LoginRedirectException,
+    clear_session_cookie,
+    create_session_for_user,
+    get_current_user,
+    get_current_user_or_redirect,
+    hash_password,
+    hash_session_token,
+    require_page_roles,
+    require_roles,
+    resolve_session_user,
+    seed_default_admin,
+    set_session_cookie,
+    verify_csrf,
+    verify_password,
 )
 from app.config import (
     ALLOWED_AUDIT_RETENTION_DAYS,
@@ -32,15 +58,28 @@ from app.config import (
     validate_s3_bucket_name,
     validate_s3_endpoint_url,
     validate_security_config,
+    validate_webhook_url,
 )
 from app.database import (
+    count_unread_notifications,
+    delete_session,
     get_monitored_object,
+    get_notification_preferences,
     get_object_version,
     get_object_versions,
+    get_session_with_user,
+    get_user_by_email,
     init_db,
+    insert_user,
     list_malware_scans,
     list_monitored_objects,
+    list_notifications,
+    list_users,
+    mark_all_notifications_read,
+    mark_notification_read,
     set_system_settings_batch,
+    update_user_last_login,
+    upsert_notification_preferences,
 )
 from app.hashing import (
     SUPPORTED_ALGORITHMS,
@@ -55,6 +94,14 @@ from app.integrity import (
     verify_object_integrity,
 )
 from app.locks import get_object_lock
+from app.notifications import (
+    SEVERITY_RANK,
+    create_notification,
+    emit_notification_best_effort,
+    notification_broker,
+    redact_webhook_url,
+    trigger_test_notification,
+)
 from app.rollback import rollback_object
 from app.scanner import EICAR_SIGNATURE, scan_and_record
 from app.scheduler import (
@@ -244,9 +291,11 @@ def seed_demo_data(
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Validate security config, initialize SQLite schema, seed data, and start watcher."""
     validate_security_config()
+    notification_broker.set_event_loop(asyncio.get_running_loop())
     db_path = _db_path_for()
     storage = _storage_for()
     init_db(db_path=db_path)
+    seed_default_admin(db_path=db_path)
     active_env = os.getenv("AEGIS_ENV", settings.AEGIS_ENV).strip().lower()
     if active_env in {"development", "test"}:
         seed_demo_data(storage=storage, db_path=db_path)
@@ -255,26 +304,45 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         stop_scheduler()
+        notification_broker.set_event_loop(None)
 
 
+_DOCS_ENABLED = os.getenv("AEGIS_ENV", settings.AEGIS_ENV).strip().lower() in {
+    "development",
+    "test",
+}
 app = FastAPI(
     title="AegisFIM",
     description="Enterprise Cloud File Integrity Monitoring and Malware Scanning",
     version="0.2.0",
     lifespan=lifespan,
+    docs_url="/docs" if _DOCS_ENABLED else None,
+    redoc_url="/redoc" if _DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if _DOCS_ENABLED else None,
 )
 
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
-    """Attach standard browser hardening headers and disable caching on audit exports."""
+    """Attach standard browser hardening headers and disable caching on sensitive responses."""
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
-    if request.url.path.startswith("/api/audit/"):
+    if (
+        not request.url.path.startswith("/static/")
+        or request.url.path.startswith("/api/")
+    ):
         response.headers.setdefault("Cache-Control", "no-store")
     return response
+
+
+@app.exception_handler(LoginRedirectException)
+async def _redirect_to_login_handler(
+    _request: Request, _exc: LoginRedirectException
+) -> RedirectResponse:
+    """Redirect unauthenticated HTML requests to /login."""
+    return RedirectResponse(url="/login", status_code=303)
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -308,6 +376,100 @@ class SettingsUpdateRequest(BaseModel):
     scan_interval_seconds: Optional[int] = None
     audit_retention_days: Optional[str] = None
     auto_quarantine: Optional[bool] = None
+
+
+class NotificationPreferencesRequest(BaseModel):
+    """Payload for updating notification channel and deduplication preferences."""
+
+    in_app_enabled: Optional[bool] = None
+    webhook_enabled: Optional[bool] = None
+    webhook_url: Optional[str] = Field(default=None, max_length=2048)
+    min_severity: Optional[str] = None
+    dedup_window_seconds: Optional[int] = None
+
+
+_EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[^@\s\x00-\x1f]+$")
+_LOGIN_FAIL_LOCK = threading.Lock()
+_LOGIN_FAIL_IP: Dict[str, List[float]] = {}
+_LOGIN_FAIL_EMAIL: Dict[str, List[float]] = {}
+_LOGIN_WINDOW_SECONDS = 60.0
+_LOGIN_MAX_IP_FAILS = 10
+_LOGIN_MAX_EMAIL_FAILS = 5
+_PRIVILEGED_EVENTS = frozenset({"AUTH_LOGIN_FAILED", "USER_CREATED", "SETTINGS_UPDATED"})
+
+
+def _check_login_rate_limit(scope_key: str, client_ip: str, email: str) -> None:
+    """Reject brute-force login bursts per IP and per target email with HTTP 429."""
+    now = time.monotonic()
+    cutoff = now - _LOGIN_WINDOW_SECONDS
+    ip_key = f"{scope_key}:{client_ip}"
+    email_key = f"{scope_key}:{email}"
+    with _LOGIN_FAIL_LOCK:
+        ip_hits = [ts for ts in _LOGIN_FAIL_IP.get(ip_key, []) if ts > cutoff]
+        email_hits = [ts for ts in _LOGIN_FAIL_EMAIL.get(email_key, []) if ts > cutoff]
+        _LOGIN_FAIL_IP[ip_key] = ip_hits
+        _LOGIN_FAIL_EMAIL[email_key] = email_hits
+        if len(ip_hits) >= _LOGIN_MAX_IP_FAILS or len(email_hits) >= _LOGIN_MAX_EMAIL_FAILS:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many failed login attempts. Try again later.",
+                headers={"Retry-After": "60"},
+            )
+
+
+def _record_login_failure_hit(scope_key: str, client_ip: str, email: str) -> None:
+    """Record a failed login timestamp for sliding-window rate limiting."""
+    now = time.monotonic()
+    with _LOGIN_FAIL_LOCK:
+        _LOGIN_FAIL_IP.setdefault(f"{scope_key}:{client_ip}", []).append(now)
+        _LOGIN_FAIL_EMAIL.setdefault(f"{scope_key}:{email}", []).append(now)
+
+
+class LoginRequest(BaseModel):
+    """Payload for user email/password authentication."""
+
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=256)
+
+    @field_validator("email")
+    @classmethod
+    def _validate_email(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if not _EMAIL_RE.match(cleaned):
+            raise ValueError("Invalid email address.")
+        return cleaned
+
+
+class CreateUserRequest(BaseModel):
+    """Payload for ADMIN-only user creation."""
+
+    email: str = Field(min_length=3, max_length=254)
+    full_name: str = Field(default="", max_length=120)
+    password: str = Field(min_length=8, max_length=256)
+    role: str = "READ_ONLY"
+
+    @field_validator("email")
+    @classmethod
+    def _validate_email(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if not _EMAIL_RE.match(cleaned):
+            raise ValueError("Invalid email address.")
+        return cleaned
+
+    @field_validator("password")
+    @classmethod
+    def _validate_password(cls, value: str) -> str:
+        if not value.strip() or len(value) < 8:
+            raise ValueError("Password must be at least 8 non-whitespace characters.")
+        return value
+
+
+def _auth_context(request: Request) -> Dict[str, Any]:
+    """Return current_user and csrf_token template context variables."""
+    return {
+        "current_user": getattr(request.state, "user", None),
+        "csrf_token": getattr(request.state, "csrf_token", ""),
+    }
 
 
 def _build_active_config(db_path: Optional[str] = None) -> Dict[str, Any]:
@@ -411,12 +573,197 @@ def _enrich_audit(entry: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Authentication & User Management Routes
+# ---------------------------------------------------------------------------
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_page(request: Request) -> HTMLResponse:
+    """Serve the light-bento login page (or redirect to / if already signed in)."""
+    if resolve_session_user(request) is not None:
+        return RedirectResponse(url="/", status_code=303)  # type: ignore[return-value]
+    return templates.TemplateResponse(request, "login.html", {})
+
+
+@app.post("/api/auth/login")
+async def api_login(payload: LoginRequest, request: Request) -> JSONResponse:
+    """Authenticate email/password with scrypt and issue an HttpOnly session cookie."""
+    db_path = _db_path_for(request)
+    scope_key = db_path or "default"
+    client_ip = request.client.host if request.client else "unknown"
+    norm_email = payload.email
+
+    _check_login_rate_limit(scope_key, client_ip, norm_email)
+
+    user_row = get_user_by_email(norm_email, db_path=db_path)
+    stored_hash = (
+        str(user_row.get("password_hash", "")) if user_row is not None else DUMMY_SCRYPT_HASH
+    )
+    password_ok = await asyncio.to_thread(verify_password, payload.password, stored_hash)
+
+    if (
+        user_row is None
+        or int(user_row.get("is_active", 0)) != 1
+        or not password_ok
+    ):
+        _record_login_failure_hit(scope_key, client_ip, norm_email)
+        record_audit_event(
+            event_type="AUTH_LOGIN_FAILED",
+            actor=norm_email,
+            object_key="auth_session",
+            details={"email": norm_email, "client_ip": client_ip, "reason": "invalid_credentials"},
+            db_path=db_path,
+        )
+        emit_notification_best_effort(
+            event_type="AUTH_LOGIN_FAILED",
+            title=f"Failed Login Attempt: {norm_email}",
+            message="Invalid credentials or inactive account attempted sign-in.",
+            severity="HIGH",
+            object_key=norm_email,
+            dedup_key=f"auth_fail_ip:{client_ip}",
+            db_path=db_path,
+        )
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    prev_raw = request.cookies.get(SESSION_COOKIE_NAME, "").strip()
+    if prev_raw:
+        delete_session(hash_session_token(prev_raw), db_path=db_path)
+
+    update_user_last_login(str(user_row["id"]), db_path=db_path)
+    raw_token, csrf_token, expires_at_utc = create_session_for_user(
+        str(user_row["id"]), db_path=db_path
+    )
+    safe_user = {
+        "id": user_row["id"],
+        "email": user_row["email"],
+        "full_name": user_row["full_name"],
+        "role": user_row["role"],
+        "is_active": bool(user_row["is_active"]),
+    }
+    record_audit_event(
+        event_type="AUTH_LOGIN_SUCCESS",
+        actor=str(user_row["email"]),
+        object_key="auth_session",
+        details={"role": user_row["role"]},
+        db_path=db_path,
+    )
+    resp = JSONResponse(
+        status_code=200,
+        content={
+            "user": safe_user,
+            "csrf_token": csrf_token,
+            "expires_at_utc": expires_at_utc,
+        },
+    )
+    set_session_cookie(resp, raw_token)
+    return resp
+
+
+@app.post("/api/auth/logout")
+async def api_logout(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
+    """Invalidate the active session and clear the session cookie."""
+    db_path = _db_path_for(request)
+    token_hash = getattr(request.state, "session_token_hash", "")
+    if token_hash:
+        delete_session(token_hash, db_path=db_path)
+    record_audit_event(
+        event_type="AUTH_LOGOUT",
+        actor=str(current_user["email"]),
+        object_key="auth_session",
+        details={"role": current_user["role"]},
+        db_path=db_path,
+    )
+    resp = JSONResponse(status_code=200, content={"status": "logged_out"})
+    clear_session_cookie(resp)
+    return resp
+
+
+@app.get("/api/auth/me")
+async def api_auth_me(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> JSONResponse:
+    """Return the authenticated user's profile and active CSRF token."""
+    return JSONResponse(
+        status_code=200,
+        content={
+            "user": current_user,
+            "csrf_token": getattr(request.state, "csrf_token", ""),
+        },
+    )
+
+
+@app.get("/api/users")
+async def api_list_users(
+    request: Request,
+    _admin: Dict[str, Any] = Depends(require_roles("ADMIN")),
+) -> JSONResponse:
+    """List user accounts without exposing password hashes (ADMIN only)."""
+    db_path = _db_path_for(request)
+    return JSONResponse(status_code=200, content={"users": list_users(db_path=db_path)})
+
+
+@app.post("/api/users", status_code=201)
+async def api_create_user(
+    payload: CreateUserRequest,
+    request: Request,
+    admin_user: Dict[str, Any] = Depends(require_roles("ADMIN")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
+    """Create a new user account with scrypt password hashing (ADMIN only)."""
+    db_path = _db_path_for(request)
+    norm_email = payload.email.strip().lower()
+    norm_role = payload.role.strip().upper()
+    if norm_role not in VALID_ROLES:
+        raise HTTPException(
+            status_code=400, detail=f"Invalid role '{payload.role}'. Must be one of {VALID_ROLES}."
+        )
+    if get_user_by_email(norm_email, db_path=db_path) is not None:
+        raise HTTPException(status_code=409, detail="Email is already registered.")
+
+    try:
+        pw_hash = await asyncio.to_thread(hash_password, payload.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        created = insert_user(
+            {
+                "id": f"USR-{uuid4().hex[:12].upper()}",
+                "email": norm_email,
+                "full_name": payload.full_name.strip(),
+                "password_hash": pw_hash,
+                "role": norm_role,
+                "is_active": True,
+            },
+            db_path=db_path,
+        )
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="Email is already registered.") from exc
+    record_audit_event(
+        event_type="USER_CREATED",
+        actor=str(admin_user["email"]),
+        object_key=norm_email,
+        details={"role": norm_role},
+        db_path=db_path,
+    )
+    return JSONResponse(status_code=201, content={"user": created})
+
+
+# ---------------------------------------------------------------------------
 # HTML Page Routes
 # ---------------------------------------------------------------------------
 
 
 @app.get("/", response_class=HTMLResponse)
-async def overview_page(request: Request) -> HTMLResponse:
+async def overview_page(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_redirect),
+) -> HTMLResponse:
     """Serve the Overview Panel dashboard page with live FIM telemetry."""
     db_path = _db_path_for(request)
     raw_objects = list_monitored_objects(db_path=db_path)
@@ -449,7 +796,11 @@ async def overview_page(request: Request) -> HTMLResponse:
         "verified_pct": round((verified / total) * 100.0, 1) if total > 0 else 100.0,
     }
 
-    recent_audit = [_enrich_audit(e) for e in list_audit_events(limit=6, db_path=db_path)]
+    recent_audit = (
+        [_enrich_audit(e) for e in list_audit_events(limit=6, db_path=db_path)]
+        if str(current_user.get("role", "")).upper() in {"ADMIN", "ANALYST", "AUDITOR"}
+        else []
+    )
     active_cfg = _build_active_config(db_path=db_path)
 
     return templates.TemplateResponse(
@@ -461,12 +812,16 @@ async def overview_page(request: Request) -> HTMLResponse:
             "recent_audit": recent_audit,
             "scheduler": get_scheduler_status(),
             "config": active_cfg,
+            **_auth_context(request),
         },
     )
 
 
 @app.get("/malware", response_class=HTMLResponse)
-async def malware_page(request: Request) -> HTMLResponse:
+async def malware_page(
+    request: Request,
+    _user: Dict[str, Any] = Depends(get_current_user_or_redirect),
+) -> HTMLResponse:
     """Serve the Malware & Threat Scan page with live scan ledger and quarantine alerts."""
     db_path = _db_path_for(request)
     raw_scans = list_malware_scans(limit=200, db_path=db_path)
@@ -497,13 +852,16 @@ async def malware_page(request: Request) -> HTMLResponse:
             },
             "latest_threat": latest_threat,
             "config": active_cfg,
+            **_auth_context(request),
         },
     )
 
 
 @app.get("/hash-compare", response_class=HTMLResponse)
 async def hash_compare_page(
-    request: Request, object_key: Optional[str] = None
+    request: Request,
+    object_key: Optional[str] = None,
+    _user: Dict[str, Any] = Depends(get_current_user_or_redirect),
 ) -> HTMLResponse:
     """Serve the Cryptographic Hash Comparison page with live diff and benchmark."""
     db_path = _db_path_for(request)
@@ -551,13 +909,16 @@ async def hash_compare_page(
             "benchmark": benchmark,
             "live_size_bytes": live_size_bytes,
             "config": _build_active_config(db_path=db_path),
+            **_auth_context(request),
         },
     )
 
 
 @app.get("/vault", response_class=HTMLResponse)
 async def vault_page(
-    request: Request, object_key: Optional[str] = None
+    request: Request,
+    object_key: Optional[str] = None,
+    _user: Dict[str, Any] = Depends(get_current_user_or_redirect),
 ) -> HTMLResponse:
     """Serve the Version Vault & Rollback page with live version snapshots."""
     db_path = _db_path_for(request)
@@ -611,12 +972,16 @@ async def vault_page(
             "total_objects": len(vault_objects),
             "last_rollback": last_rollback,
             "config": _build_active_config(db_path=db_path),
+            **_auth_context(request),
         },
     )
 
 
 @app.get("/audit", response_class=HTMLResponse)
-async def audit_page(request: Request) -> HTMLResponse:
+async def audit_page(
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_page_roles("ADMIN", "ANALYST", "AUDITOR")),
+) -> HTMLResponse:
     """Serve the Tamper-Evident Audit Log page with live HMAC chain verification."""
     db_path = _db_path_for(request)
     events = [_enrich_audit(e) for e in list_audit_events(limit=200, db_path=db_path)]
@@ -631,12 +996,16 @@ async def audit_page(request: Request) -> HTMLResponse:
             "chain_status": chain_status,
             "head_sig": head_sig,
             "config": _build_active_config(db_path=db_path),
+            **_auth_context(request),
         },
     )
 
 
 @app.get("/settings", response_class=HTMLResponse)
-async def settings_page(request: Request) -> HTMLResponse:
+async def settings_page(
+    request: Request,
+    _admin: Dict[str, Any] = Depends(require_page_roles("ADMIN")),
+) -> HTMLResponse:
     """Serve the Crypto & Storage Settings page with live persisted configuration."""
     db_path = _db_path_for(request)
     return templates.TemplateResponse(
@@ -645,6 +1014,7 @@ async def settings_page(request: Request) -> HTMLResponse:
         {
             "config": _build_active_config(db_path=db_path),
             "scheduler": get_scheduler_status(),
+            **_auth_context(request),
         },
     )
 
@@ -655,7 +1025,11 @@ async def settings_page(request: Request) -> HTMLResponse:
 
 
 @app.post("/api/objects/upload")
-async def api_upload_and_register(request: Request) -> JSONResponse:
+async def api_upload_and_register(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
     """Upload a file to storage, malware-scan it, and register its v1 baseline."""
     db_path = _db_path_for(request)
     storage = _storage_for(request)
@@ -680,16 +1054,17 @@ async def api_upload_and_register(request: Request) -> JSONResponse:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
+        actor_email = str(current_user["email"])
         with get_object_lock(object_key):
             storage.upload_object(
                 object_key,
                 raw_bytes,
                 content_type=content_type,
-                metadata={"owner_actor": "web-operator", "acl_summary": "private"},
+                metadata={"owner_actor": actor_email, "acl_summary": "private"},
             )
             reg = register_baseline(
                 object_key,
-                actor="web-operator",
+                actor=actor_email,
                 algorithm=algorithm,
                 storage=storage,
                 db_path=db_path,
@@ -698,7 +1073,7 @@ async def api_upload_and_register(request: Request) -> JSONResponse:
         if exc.quarantined:
             record_audit_event(
                 event_type="MALWARE_QUARANTINED",
-                actor="upload-guard",
+                actor=str(current_user["email"]),
                 object_key=object_key,
                 after_digest=exc.sha256_digest,
                 details={
@@ -712,7 +1087,7 @@ async def api_upload_and_register(request: Request) -> JSONResponse:
         else:
             record_audit_event(
                 event_type="MALWARE_DETECTED",
-                actor="upload-guard",
+                actor=str(current_user["email"]),
                 object_key=object_key,
                 after_digest=exc.sha256_digest,
                 details={
@@ -749,17 +1124,34 @@ async def api_upload_and_register(request: Request) -> JSONResponse:
 
 
 @app.post("/api/scan/all")
-async def api_scan_all(request: Request) -> JSONResponse:
+async def api_scan_all(
+    request: Request,
+    current_user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
     """Trigger an immediate full integrity sweep across all monitored objects."""
     db_path = _db_path_for(request)
     storage = _storage_for(request)
-    summary = scan_all_objects(actor="manual-scan", storage=storage, db_path=db_path)
+    summary = scan_all_objects(
+        actor=str(current_user["email"]), storage=storage, db_path=db_path
+    )
     return JSONResponse(status_code=200, content=summary)
 
 
 @app.post("/api/objects/{object_key:path}/simulate-tamper")
-async def api_simulate_tamper(object_key: str, request: Request) -> JSONResponse:
+async def api_simulate_tamper(
+    object_key: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
     """Modify an object's bytes in storage and verify integrity so TAMPERED triggers."""
+    active_env = os.getenv("AEGIS_ENV", settings.AEGIS_ENV).strip().lower()
+    if active_env not in {"development", "test"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Tamper simulation is disabled outside development/test.",
+        )
     db_path = _db_path_for(request)
     storage = _storage_for(request)
     clean_key = _validate_api_object_key(object_key.lstrip("/"))
@@ -794,7 +1186,7 @@ async def api_simulate_tamper(object_key: str, request: Request) -> JSONResponse
         )
         report = verify_object_integrity(
             clean_key,
-            actor="tamper-simulator",
+            actor=str(current_user["email"]),
             storage=storage,
             db_path=db_path,
         )
@@ -802,14 +1194,19 @@ async def api_simulate_tamper(object_key: str, request: Request) -> JSONResponse
 
 
 @app.post("/api/objects/{object_key:path}/rollback")
-async def api_rollback_object(object_key: str, request: Request) -> JSONResponse:
+async def api_rollback_object(
+    object_key: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
     """Restore an object from the version vault with pre/post cryptographic checks."""
     db_path = _db_path_for(request)
     storage = _storage_for(request)
     clean_key = _validate_api_object_key(object_key.lstrip("/"))
 
     target_version = 1
-    actor = "admin"
+    actor = str(current_user["email"])
     body_bytes = await request.body()
     if body_bytes:
         try:
@@ -822,7 +1219,6 @@ async def api_rollback_object(object_key: str, request: Request) -> JSONResponse
             target_version = int(payload.get("version", 1))
         except (ValueError, TypeError) as exc:
             raise HTTPException(status_code=400, detail="Invalid rollback version.") from exc
-        actor = str(payload.get("actor", "admin")).strip() or "admin"
     elif "version" in request.query_params:
         try:
             target_version = int(request.query_params["version"])
@@ -851,7 +1247,11 @@ async def api_rollback_object(object_key: str, request: Request) -> JSONResponse
 
 
 @app.post("/api/malware/scan-upload")
-async def api_malware_scan_upload(request: Request) -> JSONResponse:
+async def api_malware_scan_upload(
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
     """Upload an arbitrary file into staging, scan it, and auto-quarantine threats."""
     db_path = _db_path_for(request)
     storage = _storage_for(request)
@@ -905,7 +1305,11 @@ async def api_malware_scan_upload(request: Request) -> JSONResponse:
 
 
 @app.post("/api/malware/scan-bucket")
-async def api_malware_scan_bucket(request: Request) -> JSONResponse:
+async def api_malware_scan_bucket(
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
     """Run a malware sweep across all active objects currently in the bucket."""
     db_path = _db_path_for(request)
     storage = _storage_for(request)
@@ -952,7 +1356,11 @@ async def api_malware_scan_bucket(request: Request) -> JSONResponse:
 
 
 @app.post("/api/hash/benchmark")
-async def api_hash_benchmark(request: Request) -> JSONResponse:
+async def api_hash_benchmark(
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
     """Run single-pass SHA-256, SHA-512, and BLAKE2b benchmark on upload, text, or object."""
     storage = _storage_for(request)
     content_type = request.headers.get("content-type", "").lower()
@@ -1013,7 +1421,12 @@ async def api_hash_benchmark(request: Request) -> JSONResponse:
 
 
 @app.post("/api/hash/compare")
-async def api_hash_compare(payload: HashCompareRequest, request: Request) -> JSONResponse:
+async def api_hash_compare(
+    payload: HashCompareRequest,
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
     """Compare expected vs. actual digests using constant-time verification."""
     db_path = _db_path_for(request)
     actual = payload.actual_digest
@@ -1038,7 +1451,10 @@ async def api_hash_compare(payload: HashCompareRequest, request: Request) -> JSO
 
 
 @app.get("/api/audit/verify")
-async def api_audit_verify(request: Request) -> JSONResponse:
+async def api_audit_verify(
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST", "AUDITOR")),
+) -> JSONResponse:
     """Verify the entire HMAC-SHA256 chained audit trail and return status."""
     db_path = _db_path_for(request)
     report = verify_audit_chain(db_path=db_path)
@@ -1046,7 +1462,10 @@ async def api_audit_verify(request: Request) -> JSONResponse:
 
 
 @app.get("/api/audit/export")
-async def api_audit_export(request: Request) -> JSONResponse:
+async def api_audit_export(
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST", "AUDITOR")),
+) -> JSONResponse:
     """Export all audit events alongside the HMAC verification summary."""
     db_path = _db_path_for(request)
     events = list_audit_events(limit=1000, db_path=db_path)
@@ -1064,6 +1483,7 @@ async def api_audit_export(request: Request) -> JSONResponse:
 async def api_audit_forensic_report(
     request: Request,
     object_key: Optional[str] = None,
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST", "AUDITOR")),
 ) -> JSONResponse:
     """Export a self-contained forensic incident bundle (optionally filtered by key)."""
     db_path = _db_path_for(request)
@@ -1083,7 +1503,10 @@ async def api_audit_forensic_report(
 
 @app.post("/api/settings")
 async def api_update_settings(
-    payload: SettingsUpdateRequest, request: Request
+    payload: SettingsUpdateRequest,
+    request: Request,
+    admin_user: Dict[str, Any] = Depends(require_roles("ADMIN")),
+    _csrf: None = Depends(verify_csrf),
 ) -> JSONResponse:
     """Persist configuration updates to ``system_settings`` and apply live."""
     db_path = _db_path_for(request)
@@ -1211,11 +1634,22 @@ async def api_update_settings(
 
     audit_entry = record_audit_event(
         event_type="SETTINGS_UPDATED",
-        actor="admin",
+        actor=str(admin_user["email"]),
         object_key="system_settings",
         details=updates,
         db_path=db_path,
     )
+
+    if updates:
+        create_notification(
+            event_type="SETTINGS_UPDATED",
+            title="Policy & Storage Settings Updated",
+            message=f"Updated keys: {', '.join(sorted(updates.keys()))}.",
+            severity="INFO",
+            object_key="system_settings",
+            dedup_key="",
+            db_path=db_path,
+        )
 
     return JSONResponse(
         status_code=200,
@@ -1230,7 +1664,11 @@ async def api_update_settings(
 
 
 @app.post("/api/settings/test-connection")
-async def api_test_connection(request: Request) -> JSONResponse:
+async def api_test_connection(
+    request: Request,
+    _admin: Dict[str, Any] = Depends(require_roles("ADMIN")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
     """Verify connectivity against the active storage backend."""
     storage = _storage_for(request)
     try:
@@ -1246,3 +1684,261 @@ async def api_test_connection(request: Request) -> JSONResponse:
         )
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Storage connection check failed.") from exc
+
+
+@app.get("/api/notifications")
+async def api_list_notifications(
+    request: Request,
+    unread_only: bool = False,
+    severity: Optional[str] = None,
+    limit: int = 50,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> JSONResponse:
+    """Return notifications and live unread count with optional filters."""
+    db_path = _db_path_for(request)
+    if severity is not None:
+        norm_sev = severity.strip().upper()
+        if norm_sev not in SEVERITY_RANK:
+            raise HTTPException(status_code=400, detail=f"Invalid severity '{severity}'.")
+    else:
+        norm_sev = None
+
+    items = list_notifications(
+        unread_only=unread_only,
+        severity=norm_sev,
+        limit=limit,
+        db_path=db_path,
+    )
+    if str(current_user.get("role", "")).upper() == "READ_ONLY":
+        items = [it for it in items if it.get("event_type") not in _PRIVILEGED_EVENTS]
+    unread_count = count_unread_notifications(db_path=db_path)
+    return JSONResponse(
+        status_code=200,
+        content={"items": items, "unread_count": unread_count},
+    )
+
+
+@app.post("/api/notifications/read-all")
+async def api_mark_all_notifications_read(
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
+    """Mark all unread notifications as read."""
+    db_path = _db_path_for(request)
+    marked = mark_all_notifications_read(db_path=db_path)
+    notification_broker.publish({"_sse_event": "badge_update", "unread_count": 0})
+    return JSONResponse(
+        status_code=200,
+        content={"marked_read": marked, "unread_count": 0},
+    )
+
+
+@app.post("/api/notifications/{notification_id}/read")
+async def api_mark_notification_read(
+    notification_id: str,
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
+    """Mark a single notification as read."""
+    db_path = _db_path_for(request)
+    updated = mark_notification_read(notification_id, db_path=db_path)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    unread_count = count_unread_notifications(db_path=db_path)
+    notification_broker.publish(
+        {"_sse_event": "badge_update", "unread_count": unread_count}
+    )
+    return JSONResponse(
+        status_code=200,
+        content={"item": updated, "unread_count": unread_count},
+    )
+
+
+@app.get("/api/notifications/preferences")
+async def api_get_notification_preferences(
+    request: Request,
+    _admin: Dict[str, Any] = Depends(require_roles("ADMIN")),
+) -> JSONResponse:
+    """Return current notification channel and deduplication preferences."""
+    db_path = _db_path_for(request)
+    prefs = get_notification_preferences(db_path=db_path)
+    return JSONResponse(
+        status_code=200,
+        content={
+            **prefs,
+            "webhook_url": redact_webhook_url(str(prefs.get("webhook_url", ""))),
+            "has_webhook_url": bool(str(prefs.get("webhook_url", "")).strip()),
+        },
+    )
+
+
+@app.post("/api/notifications/preferences")
+async def api_update_notification_preferences(
+    payload: NotificationPreferencesRequest,
+    request: Request,
+    admin_user: Dict[str, Any] = Depends(require_roles("ADMIN")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
+    """Validate and persist notification preferences."""
+    db_path = _db_path_for(request)
+    existing = get_notification_preferences(db_path=db_path)
+
+    in_app_enabled = (
+        payload.in_app_enabled
+        if payload.in_app_enabled is not None
+        else bool(existing.get("in_app_enabled", True))
+    )
+    webhook_enabled = (
+        payload.webhook_enabled
+        if payload.webhook_enabled is not None
+        else bool(existing.get("webhook_enabled", False))
+    )
+    raw_sev = (
+        payload.min_severity
+        if payload.min_severity is not None
+        else str(existing.get("min_severity", "INFO"))
+    )
+    norm_sev = raw_sev.strip().upper()
+    if norm_sev not in SEVERITY_RANK:
+        raise HTTPException(status_code=400, detail="Invalid min_severity.")
+
+    dedup_window = (
+        payload.dedup_window_seconds
+        if payload.dedup_window_seconds is not None
+        else int(existing.get("dedup_window_seconds", 60))
+    )
+    if not (0 <= dedup_window <= 86400):
+        raise HTTPException(
+            status_code=400,
+            detail="dedup_window_seconds must be between 0 and 86400.",
+        )
+
+    cleaned_url = (
+        payload.webhook_url.strip()
+        if payload.webhook_url is not None
+        else str(existing.get("webhook_url", "")).strip()
+    )
+    if cleaned_url:
+        try:
+            cleaned_url = await asyncio.to_thread(validate_webhook_url, cleaned_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    elif webhook_enabled:
+        raise HTTPException(
+            status_code=400,
+            detail="webhook_url is required when webhook_enabled is true.",
+        )
+
+    saved = upsert_notification_preferences(
+        {
+            "in_app_enabled": in_app_enabled,
+            "webhook_enabled": webhook_enabled,
+            "webhook_url": cleaned_url,
+            "min_severity": norm_sev,
+            "dedup_window_seconds": dedup_window,
+        },
+        db_path=db_path,
+    )
+    redacted_target = redact_webhook_url(cleaned_url)
+    record_audit_event(
+        event_type="NOTIFICATION_PREFERENCES_UPDATED",
+        actor=str(admin_user["email"]),
+        object_key="notification_preferences",
+        details={
+            "in_app_enabled": in_app_enabled,
+            "webhook_enabled": webhook_enabled,
+            "webhook_target": redacted_target,
+            "min_severity": norm_sev,
+            "dedup_window_seconds": dedup_window,
+        },
+        db_path=db_path,
+    )
+    return JSONResponse(
+        status_code=200,
+        content={
+            **saved,
+            "webhook_url": redacted_target,
+            "has_webhook_url": bool(cleaned_url),
+        },
+    )
+
+
+@app.post("/api/notifications/test")
+async def api_test_notification(
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
+    """Emit a test notification and exercise webhook delivery if configured."""
+    db_path = _db_path_for(request)
+    result = await asyncio.to_thread(trigger_test_notification, db_path=db_path)
+    return JSONResponse(status_code=200, content=result)
+
+
+@app.get("/api/notifications/stream", response_class=EventSourceResponse)
+async def api_notifications_stream(
+    request: Request,
+    max_events: Optional[int] = None,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> AsyncIterator[ServerSentEvent]:
+    """Stream live notifications over Server-Sent Events using per-tab queues."""
+    if max_events is not None and max_events < 1:
+        raise HTTPException(status_code=400, detail="max_events must be >= 1.")
+
+    db_path = _db_path_for(request)
+    token_hash = getattr(request.state, "session_token_hash", "")
+    user_role = str(current_user.get("role", "")).upper()
+    unread_count = count_unread_notifications(db_path=db_path)
+    yield ServerSentEvent(
+        event="connected",
+        data={"unread_count": unread_count},
+    )
+    if max_events == 1:
+        return
+
+    sent = 1
+    try:
+        async with aclosing(notification_broker.subscribe()) as stream:
+            while True:
+                if await request.is_disconnected():
+                    break
+                if token_hash:
+                    sess = get_session_with_user(token_hash, db_path=db_path)
+                    if sess is None or int(sess.get("is_active", 0)) != 1:
+                        break
+                    try:
+                        exp_dt = datetime.fromisoformat(str(sess["expires_at_utc"]))
+                        if exp_dt.tzinfo is None:
+                            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                        if exp_dt <= datetime.now(timezone.utc):
+                            break
+                    except ValueError:
+                        break
+                try:
+                    event = await asyncio.wait_for(stream.__anext__(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    yield ServerSentEvent(comment="keepalive")
+                    continue
+                except StopAsyncIteration:
+                    break
+
+                if event.get("_sse_event") == "badge_update":
+                    yield ServerSentEvent(
+                        event="badge_update",
+                        data={"unread_count": event.get("unread_count", 0)},
+                    )
+                else:
+                    if user_role == "READ_ONLY" and event.get("event_type") in _PRIVILEGED_EVENTS:
+                        continue
+                    yield ServerSentEvent(
+                        event="notification",
+                        id=str(event.get("id", "")),
+                        data=event,
+                    )
+                sent += 1
+                if max_events is not None and sent >= max_events:
+                    break
+    except RuntimeError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc

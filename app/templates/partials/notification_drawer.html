@@ -1,0 +1,56 @@
+<!-- Centralized Notification Slide-Over Drawer -->
+<div id="aegis-notif-backdrop" hidden class="fixed inset-0 bg-black/25 z-40 transition-opacity duration-surface-enter"></div>
+<aside
+  id="aegis-notif-drawer"
+  hidden
+  aria-label="Centralized Notifications"
+  aria-modal="true"
+  role="dialog"
+  class="fixed top-0 right-0 h-full w-full max-w-md bg-surface border-l border-border z-50 flex flex-col shadow-xl"
+>
+  <header class="px-xl py-lg border-b border-border flex items-center justify-between gap-md">
+    <div class="flex flex-col gap-xs">
+      <div class="flex items-center gap-sm">
+        <h2 class="font-headline text-headline-md text-on-surface">Security Alerts</h2>
+        <span id="aegis-notif-sse-pill" class="inline-flex items-center gap-xs px-sm py-0.5 rounded-full bg-verified-tint text-on-verified-tint font-label text-label-sm">
+          <span class="w-1.5 h-1.5 rounded-full bg-verified-dot"></span>
+          <span>Live SSE</span>
+        </span>
+      </div>
+      <p id="aegis-notif-subtitle" class="font-body text-body-sm text-on-surface-muted">0 unread alerts</p>
+    </div>
+    <button
+      id="aegis-notif-close"
+      type="button"
+      aria-label="Close notifications drawer"
+      class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-canvas border border-border text-on-surface hover:bg-surface-subtle transition-colors"
+    >
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+    </button>
+  </header>
+
+  <div class="px-xl py-md border-b border-border bg-surface-subtle flex flex-wrap items-center justify-between gap-sm">
+    <button
+      id="aegis-notif-mark-all"
+      type="button"
+      class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-sm hover:opacity-90 transition-opacity"
+    >
+      <span class="material-symbols-outlined text-[14px]" aria-hidden="true">done_all</span>
+      <span>Mark all as read</span>
+    </button>
+    <button
+      id="aegis-notif-test-btn"
+      type="button"
+      class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-surface border border-border-strong text-on-surface font-label text-label-sm hover:bg-canvas transition-colors"
+    >
+      <span class="material-symbols-outlined text-[14px]" aria-hidden="true">send</span>
+      <span>Webhook Test</span>
+    </button>
+  </div>
+
+  <p id="aegis-notif-feedback" hidden class="mx-xl mt-md px-md py-xs rounded-md bg-mint-soft text-on-mint font-body text-body-sm"></p>
+
+  <div id="aegis-notif-list" class="flex-1 overflow-y-auto p-xl flex flex-col gap-md">
+    <p class="font-body text-body-sm text-on-surface-muted text-center py-xl">Loading security notifications...</p>
+  </div>
+</aside>

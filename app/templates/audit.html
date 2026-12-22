@@ -1,6 +1,8 @@
 <!DOCTYPE html><html lang="en"><head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token or '' }}">
+  <script src="/static/js/auth.js"></script>
   <title>AegisFIM — Tamper-Evident Audit Log</title>
   <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
   <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
@@ -143,10 +145,12 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <input type="search" placeholder="Search object path or SHA digest..." class="w-32 xl:w-44 pl-2xl pr-sm py-xs rounded-full bg-canvas border border-border font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:ring-0">
           </label>
 
-          <button type="button" aria-label="Notifications: 2 tamper alerts" class="relative inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface border border-border text-on-surface hover:bg-surface-subtle transition-colors duration-state-change shrink-0" data-component-id="button-icon" data-component-type="button" data-component-variant="icon">
+          <button id="aegis-notif-bell-btn" type="button" aria-label="Notifications: 0 unread alerts" class="relative inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface border border-border text-on-surface hover:bg-surface-subtle transition-colors duration-state-change shrink-0" data-component-id="button-icon" data-component-type="button" data-component-variant="icon">
             <span class="material-symbols-outlined text-[16px]" aria-hidden="true">notifications</span>
-            <span data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" aria-hidden="true" class="w-2 h-2 rounded-full bg-tamper-red absolute top-1.5 right-1.5"></span>
+            <span id="aegis-notif-badge" hidden aria-hidden="true" class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-tamper-red text-white font-label text-[10px] font-semibold inline-flex items-center justify-center tabular-nums"></span>
           </button>
+
+          {% include "partials/user_pill.html" %}
 
           <div class="hidden xl:inline-flex items-center gap-xs px-md py-xs rounded-full bg-surface-subtle border border-border shrink-0">
             <span class="w-2 h-2 rounded-full bg-verified-dot shrink-0" aria-hidden="true"></span>
@@ -375,4 +379,6 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
   </script>
 
 
+  {% include "partials/notification_drawer.html" %}
+  <script src="/static/js/notifications.js" defer></script>
 </body></html>

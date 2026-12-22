@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AegisFIM — Sign In</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script>
+    globalThis.tailwind = globalThis.tailwind || {};
+    globalThis.tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            'canvas': '#F3F4F6',
+            'surface': '#FFFFFF',
+            'on-surface': '#000000',
+            'on-surface-muted': '#5C6370',
+            'surface-subtle': '#F9FAFB',
+            'primary': '#000000',
+            'on-primary': '#FFFFFF',
+            'mint': '#76FB91',
+            'on-mint': '#002109',
+            'border': '#E5E7EB',
+            'border-strong': '#D1D5DB',
+            'tamper-tint': '#FEF2F2',
+            'on-tamper-tint': '#991B1B',
+          },
+          borderRadius: { 'card': '20px', 'full': '9999px' },
+          fontFamily: {
+            'headline': ['"Outfit"', 'sans-serif'],
+            'body': ['"Outfit"', 'sans-serif'],
+            'label': ['"Outfit"', 'sans-serif'],
+            'mono': ['"JetBrains Mono"', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-canvas text-on-surface font-body antialiased min-h-screen flex items-center justify-center p-6">
+  <main class="w-full max-w-md bg-surface border border-border rounded-card p-8 flex flex-col gap-6 shadow-sm">
+    <div class="flex items-center gap-3">
+      <span class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-primary text-on-primary">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 2L4 6.5V12.5C4 17.5 7.4 21.8 12 23C16.6 21.8 20 17.5 20 12.5V6.5L12 2Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path>
+          <path d="M9 12L11 14L15.5 9.5" stroke="#76FB91" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+        </svg>
+      </span>
+      <div class="flex flex-col">
+        <h1 class="font-headline text-2xl font-semibold tracking-tight text-on-surface">AegisFIM</h1>
+        <p class="font-body text-xs text-on-surface-muted">Cloud File Integrity &amp; Malware Defense</p>
+      </div>
+    </div>
+
+    <div class="flex flex-col gap-1">
+      <p class="font-label text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted">OPERATOR AUTHENTICATION</p>
+      <h2 class="font-headline text-xl font-semibold text-on-surface">Sign in to console</h2>
+    </div>
+
+    <p id="login-error" hidden class="px-4 py-2.5 rounded-xl bg-tamper-tint text-on-tamper-tint font-body text-sm"></p>
+
+    <form id="aegis-login-form" class="flex flex-col gap-4">
+      <label class="flex flex-col gap-1.5">
+        <span class="font-label text-xs font-medium text-on-surface">Work Email</span>
+        <input
+          id="login-email"
+          name="email"
+          type="email"
+          required
+          autocomplete="username"
+          placeholder="operator@example.com"
+          class="w-full px-4 py-2.5 rounded-xl bg-canvas border border-border font-mono text-sm text-on-surface focus:border-primary focus:ring-0"
+        >
+      </label>
+
+      <label class="flex flex-col gap-1.5">
+        <span class="font-label text-xs font-medium text-on-surface">Password</span>
+        <input
+          id="login-password"
+          name="password"
+          type="password"
+          required
+          autocomplete="current-password"
+          placeholder="••••••••••••"
+          class="w-full px-4 py-2.5 rounded-xl bg-canvas border border-border font-mono text-sm text-on-surface focus:border-primary focus:ring-0"
+        >
+      </label>
+
+      <button
+        id="login-submit-btn"
+        type="submit"
+        class="mt-2 w-full py-3 px-6 rounded-full bg-primary text-on-primary font-label text-sm font-medium hover:opacity-90 transition-opacity"
+      >
+        Sign In
+      </button>
+    </form>
+  </main>
+
+  <script>
+    (function () {
+      const form = document.getElementById("aegis-login-form");
+      const errEl = document.getElementById("login-error");
+      const btn = document.getElementById("login-submit-btn");
+      if (!form) return;
+
+      form.addEventListener("submit", async (evt) => {
+        evt.preventDefault();
+        if (errEl) errEl.hidden = true;
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = "Signing in...";
+        }
+        try {
+          const email = document.getElementById("login-email").value.trim();
+          const password = document.getElementById("login-password").value;
+          const resp = await fetch("/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, password }),
+          });
+          if (resp.ok) {
+            window.location.href = "/";
+            return;
+          }
+          const data = await resp.json().catch(() => ({}));
+          if (errEl) {
+            let msg = "Invalid email or password.";
+            if (typeof data.detail === "string") {
+              msg = data.detail;
+            } else if (Array.isArray(data.detail) && data.detail.length) {
+              msg = data.detail.map((d) => d.msg || "Invalid input").join("; ");
+            }
+            errEl.textContent = msg;
+            errEl.hidden = false;
+          }
+        } catch (_err) {
+          if (errEl) {
+            errEl.textContent = "Network error while signing in.";
+            errEl.hidden = false;
+          }
+        } finally {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = "Sign In";
+          }
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
