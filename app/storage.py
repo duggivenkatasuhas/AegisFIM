@@ -94,8 +94,14 @@ class StorageClient:
         """Validate and normalize an object key, rejecting path traversal attempts."""
         if not object_key or not object_key.strip():
             raise ValueError("Object key must not be empty.")
-        if "\x00" in object_key:
-            raise ValueError("Object key contains null byte.")
+        if len(object_key) > 512:
+            raise ValueError("Object key exceeds maximum length of 512 characters.")
+        if object_key != object_key.strip():
+            raise ValueError("Object key must not have leading or trailing whitespace.")
+        if "\x00" in object_key or any(
+            ord(ch) < 32 or ord(ch) == 127 for ch in object_key
+        ):
+            raise ValueError("Object key contains forbidden control characters.")
         if object_key.startswith("/") or object_key.startswith("\\"):
             raise ValueError(
                 f"Invalid object key '{object_key}': leading path separators are forbidden."

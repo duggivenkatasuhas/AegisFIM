@@ -408,10 +408,13 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
                       <span class="font-label text-label-sm" data-design-text-token="label-sm">Verified</span>
                     </span>
                     {% endif %}
+                    {% if can_view_intelligence %}
+                    <span class="ml-xs inline-flex items-center px-sm py-0.5 rounded-full font-mono text-mono-sm tabular-nums {% if obj.risk_score >= 80 %}bg-tamper-tint text-on-tamper-tint{% elif obj.risk_score >= 55 %}bg-drift-tint text-on-drift-tint{% elif obj.risk_score >= 30 %}bg-canvas text-on-surface{% else %}bg-verified-tint text-on-verified-tint{% endif %}" title="Deterministic Risk Score ({{ obj.risk_severity }})">{{ obj.risk_score }}/100</span>
+                    {% endif %}
                   </td>
                   <td class="py-md pl-xs text-right whitespace-nowrap">
                     <div class="inline-flex items-center justify-end gap-xs">
-                      <a href="/hash-compare?object_key={{ obj.object_key }}" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface transition-colors duration-state-change" data-design-text-token="body-sm">Inspect</a>
+                      <a href="/hash-compare?object_key={{ obj.object_key | urlencode }}" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface transition-colors duration-state-change" data-design-text-token="body-sm">Inspect</a>
                       <button type="button" data-tamper-key="{{ obj.object_key }}" class="simulate-tamper-btn font-body text-body-sm text-on-surface-muted hover:text-on-tamper-tint transition-colors duration-state-change" data-design-text-token="body-sm">Tamper</button>
                       <button type="button" data-rollback-key="{{ obj.object_key }}" data-rollback-version="{{ obj.current_version }}" class="quick-rollback-btn font-body text-body-sm {% if obj.status != 'VERIFIED' %}text-on-surface underline{% else %}text-on-surface-muted hover:text-on-surface{% endif %} transition-colors duration-state-change" data-design-text-token="body-sm">Rollback</button>
                     </div>
@@ -458,6 +461,59 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           </ol>
         </article>
       </section>
+
+      {% if can_view_intelligence %}
+      <!-- Rule-Based Incident Explainer Cards -->
+      <section aria-label="Rule-based Incident Explainer" class="bg-surface border border-border rounded-card p-2xl flex flex-col gap-lg">
+        <header class="flex items-center justify-between gap-sm">
+          <div class="flex items-center gap-sm">
+            <span class="material-symbols-outlined text-[20px] text-tamper-red" aria-hidden="true">psychology</span>
+            <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Incident Explainer &amp; Risk Signals</h2>
+          </div>
+          <span class="px-md py-xs rounded-full bg-canvas border border-border font-mono text-mono-sm text-on-surface-muted">{{ flagged_incidents|length }} active flagged</span>
+        </header>
+
+        {% if flagged_incidents %}
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-md">
+          {% for inc in flagged_incidents %}
+          <details class="rounded-lg border border-border bg-surface-subtle p-lg flex flex-col gap-sm" {% if loop.first %}open{% endif %}>
+            <summary class="cursor-pointer list-none flex items-center justify-between gap-sm">
+              <div class="flex items-center gap-sm min-w-0">
+                <span class="px-sm py-0.5 rounded-full font-label text-label-sm {% if inc.severity == 'CRITICAL' %}bg-tamper-tint text-on-tamper-tint{% elif inc.severity == 'HIGH' %}bg-drift-tint text-on-drift-tint{% else %}bg-canvas text-on-surface{% endif %}">{{ inc.severity }}</span>
+                <span class="font-mono text-mono-sm text-on-surface truncate">{{ inc.affected_resource }}</span>
+              </div>
+              <span class="font-mono text-mono-sm tabular-nums text-on-surface shrink-0">Risk {{ inc.risk_score }}/100</span>
+            </summary>
+            <div class="pt-md mt-sm border-t border-border flex flex-col gap-sm">
+              <p class="font-body text-body-md text-on-surface">{{ inc.summary }}</p>
+              <div>
+                <p class="font-label text-label-sm uppercase text-on-surface-muted">Why Suspicious</p>
+                <ul class="list-disc pl-lg font-body text-body-sm text-on-surface-muted">
+                  {% for sig in inc.why_suspicious %}
+                  <li>{{ sig }}</li>
+                  {% endfor %}
+                </ul>
+              </div>
+              <div>
+                <p class="font-label text-label-sm uppercase text-on-surface-muted">Investigation Steps</p>
+                <ol class="list-decimal pl-lg font-body text-body-sm text-on-surface-muted">
+                  {% for step in inc.investigation_steps %}
+                  <li>{{ step }}</li>
+                  {% endfor %}
+                </ol>
+              </div>
+              <p class="px-md py-xs rounded-md bg-mint-soft text-on-mint font-body text-body-sm">
+                <strong>Recommended Action:</strong> {{ inc.recommended_action }}
+              </p>
+            </div>
+          </details>
+          {% endfor %}
+        </div>
+        {% else %}
+        <p class="font-body text-body-sm text-on-surface-muted">No flagged incidents detected; all monitored resources are verified.</p>
+        {% endif %}
+      </section>
+      {% endif %}
     </main>
   </div>
 

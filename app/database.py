@@ -160,6 +160,8 @@ CREATE INDEX IF NOT EXISTS idx_malware_scans_key
     ON malware_scans(object_key, scanned_at_utc DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_ts
     ON audit_logs(timestamp_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_object_id
+    ON audit_logs(object_key, id DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_created
     ON notifications(created_at_utc DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_unread

@@ -203,6 +203,16 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">description</span>
             <span class="font-label text-label-lg" data-design-text-token="label-lg">Export Forensic Report</span>
           </a>
+
+          <a id="export-csv-btn" href="/api/reports/export/csv" download="aegisfim-compliance-report.csv" class="inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-surface text-on-surface border border-border-strong hover:bg-surface-subtle transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">table_view</span>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Export CSV</span>
+          </a>
+
+          <a id="export-pdf-btn" href="/api/reports/export/pdf" download="aegisfim-compliance-report.pdf" class="inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-surface text-on-surface border border-border-strong hover:bg-surface-subtle transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">picture_as_pdf</span>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Export PDF</span>
+          </a>
         </div>
       </section>
 

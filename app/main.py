@@ -15,7 +15,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -93,6 +93,7 @@ from app.integrity import (
     scan_all_objects,
     verify_object_integrity,
 )
+from app.intelligence import build_incident_explainers, score_object_risk
 from app.locks import get_object_lock
 from app.notifications import (
     SEVERITY_RANK,
@@ -102,6 +103,7 @@ from app.notifications import (
     redact_webhook_url,
     trigger_test_notification,
 )
+from app.reports import generate_compliance_csv, generate_compliance_pdf
 from app.rollback import rollback_object
 from app.scanner import EICAR_SIGNATURE, scan_and_record
 from app.scheduler import (
@@ -802,6 +804,24 @@ async def overview_page(
         else []
     )
     active_cfg = _build_active_config(db_path=db_path)
+    can_view_intelligence = str(current_user.get("role", "")).upper() in {
+        "ADMIN",
+        "ANALYST",
+        "AUDITOR",
+    }
+    flagged_incidents: List[Dict[str, Any]] = []
+    if can_view_intelligence:
+        risk_bundle = await asyncio.to_thread(
+            build_incident_explainers, db_path=db_path, include_verified=True
+        )
+        risk_by_key = {item["object_key"]: item for item in risk_bundle["incidents"]}
+        for obj in objects:
+            r = risk_by_key.get(obj["object_key"], {"risk_score": 0, "severity": "INFO"})
+            obj["risk_score"] = r["risk_score"]
+            obj["risk_severity"] = r["severity"]
+        flagged_incidents = [
+            item for item in risk_bundle["incidents"] if int(item["risk_score"]) > 0
+        ]
 
     return templates.TemplateResponse(
         request,
@@ -810,6 +830,8 @@ async def overview_page(
             "objects": objects,
             "metrics": metrics,
             "recent_audit": recent_audit,
+            "flagged_incidents": flagged_incidents,
+            "can_view_intelligence": can_view_intelligence,
             "scheduler": get_scheduler_status(),
             "config": active_cfg,
             **_auth_context(request),
@@ -1942,3 +1964,73 @@ async def api_notifications_stream(
                     break
     except RuntimeError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+
+@app.get("/api/intelligence/incidents")
+async def api_intelligence_incidents(
+    request: Request,
+    include_verified: bool = False,
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST", "AUDITOR")),
+) -> JSONResponse:
+    """Return rule-based risk scores and Incident Explainers across monitored objects."""
+    db_path = _db_path_for(request)
+    bundle = await asyncio.to_thread(
+        build_incident_explainers,
+        db_path=db_path,
+        include_verified=include_verified,
+    )
+    return JSONResponse(status_code=200, content=bundle)
+
+
+@app.get("/api/intelligence/objects/{object_key:path}/risk")
+async def api_intelligence_object_risk(
+    object_key: str,
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST", "AUDITOR")),
+) -> JSONResponse:
+    """Return deterministic 0-100 risk score and Incident Explainer for one object."""
+    db_path = _db_path_for(request)
+    clean_key = _validate_api_object_key(object_key)
+    try:
+        result = await asyncio.to_thread(score_object_risk, clean_key, db_path=db_path)
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=404, detail=str(exc.args[0]) if exc.args else str(exc)
+        ) from exc
+    return JSONResponse(status_code=200, content=result)
+
+
+@app.get("/api/reports/export/csv")
+async def api_export_compliance_csv(
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST", "AUDITOR")),
+) -> Response:
+    """Export formula-injection-safe compliance & audit report in CSV format."""
+    db_path = _db_path_for(request)
+    csv_body = await asyncio.to_thread(generate_compliance_csv, db_path=db_path)
+    return Response(
+        content=csv_body,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="aegisfim-compliance-report.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get("/api/reports/export/pdf")
+async def api_export_compliance_pdf(
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST", "AUDITOR")),
+) -> Response:
+    """Export executive summary, risk overview, and audit compliance report as PDF."""
+    db_path = _db_path_for(request)
+    pdf_bytes = await asyncio.to_thread(generate_compliance_pdf, db_path=db_path)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": 'attachment; filename="aegisfim-compliance-report.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
