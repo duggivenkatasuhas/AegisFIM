@@ -97,6 +97,27 @@ class Settings:
         default_factory=lambda: int(os.getenv("SCAN_INTERVAL_SECONDS", "30"))
     )
 
+    AWS_REGION: str = field(
+        default_factory=lambda: (
+            os.getenv("AWS_REGION")
+            or os.getenv("AWS_DEFAULT_REGION")
+            or os.getenv("S3_REGION", "us-east-1")
+        ).strip()
+    )
+    AEGIS_SNS_TOPIC_ARN: str = field(
+        default_factory=lambda: os.getenv("AEGIS_SNS_TOPIC_ARN", "").strip()
+    )
+    AEGIS_CW_LOG_GROUP: str = field(
+        default_factory=lambda: os.getenv(
+            "AEGIS_CW_LOG_GROUP", "/aegisfim/security-events"
+        ).strip()
+    )
+    AEGIS_CW_LOG_STREAM: str = field(
+        default_factory=lambda: os.getenv(
+            "AEGIS_CW_LOG_STREAM", "aegisfim-audit-stream"
+        ).strip()
+    )
+
 
 def get_settings() -> Settings:
     """Return an initialized Settings instance from the active environment."""

@@ -11,15 +11,15 @@ import re
 import sqlite3
 import threading
 import time
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Literal, Optional
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictStr, field_validator
 
 from app.audit import (
     build_forensic_report,
@@ -45,6 +45,12 @@ from app.auth import (
     set_session_cookie,
     verify_csrf,
     verify_password,
+)
+from app.cloud_hub import (
+    discover_s3_buckets,
+    get_cloud_hub_status,
+    publish_sns_alert,
+    ship_cloudwatch_event,
 )
 from app.config import (
     ALLOWED_AUDIT_RETENTION_DAYS,
@@ -388,6 +394,22 @@ class NotificationPreferencesRequest(BaseModel):
     webhook_url: Optional[str] = Field(default=None, max_length=2048)
     min_severity: Optional[str] = None
     dedup_window_seconds: Optional[int] = None
+
+
+class SnsTestRequest(BaseModel):
+    """Validated payload for ADMIN-only SNS test alerts (uses configured Topic ARN)."""
+
+    subject: Optional[StrictStr] = Field(default="AegisFIM Cloud Hub SNS Test", max_length=100)
+    message: Optional[StrictStr] = Field(
+        default="AegisFIM test alert published via Cloud Hub.", max_length=4096
+    )
+    severity: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"] = "INFO"
+
+
+class CloudWatchTestRequest(BaseModel):
+    """Validated payload for ADMIN-only CloudWatch test events (uses configured log group/stream)."""
+
+    event: Optional[StrictStr] = Field(default="CLOUDWATCH_TEST", max_length=128)
 
 
 _EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[^@\s\x00-\x1f]+$")
@@ -1036,6 +1058,25 @@ async def settings_page(
         {
             "config": _build_active_config(db_path=db_path),
             "scheduler": get_scheduler_status(),
+            **_auth_context(request),
+        },
+    )
+
+
+@app.get("/cloud", response_class=HTMLResponse)
+async def cloud_hub_page(
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_page_roles("ADMIN", "ANALYST", "AUDITOR")),
+) -> HTMLResponse:
+    """Serve the Real AWS Cloud Integrations Hub page."""
+    db_path = _db_path_for(request)
+    cloud_status = await asyncio.to_thread(get_cloud_hub_status)
+    return templates.TemplateResponse(
+        request,
+        "cloud.html",
+        {
+            "cloud_status": cloud_status,
+            "config": _build_active_config(db_path=db_path),
             **_auth_context(request),
         },
     )
@@ -2034,3 +2075,99 @@ async def api_export_compliance_pdf(
             "Cache-Control": "no-store",
         },
     )
+
+
+@app.get("/api/cloud/status")
+async def api_cloud_status(
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST", "AUDITOR")),
+) -> JSONResponse:
+    """Return STS, S3, SNS, and CloudWatch readiness without exposing credentials."""
+    status_data = await asyncio.to_thread(get_cloud_hub_status)
+    return JSONResponse(status_code=200, content=status_data)
+
+
+@app.get("/api/cloud/s3/buckets")
+async def api_cloud_s3_buckets(
+    _user: Dict[str, Any] = Depends(require_roles("ADMIN", "ANALYST", "AUDITOR")),
+) -> JSONResponse:
+    """Return discovered AWS S3 buckets and versioning status."""
+    data = await asyncio.to_thread(discover_s3_buckets)
+    return JSONResponse(status_code=200, content=data)
+
+
+@app.post("/api/cloud/sns/test")
+async def api_cloud_sns_test(
+    request: Request,
+    payload: Optional[SnsTestRequest] = Body(default=None),
+    admin_user: Dict[str, Any] = Depends(require_roles("ADMIN")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
+    """Publish a test alert to the configured Amazon SNS topic (ADMIN only)."""
+    db_path = _db_path_for(request)
+    req_data = payload or SnsTestRequest()
+
+    try:
+        result = await asyncio.to_thread(
+            publish_sns_alert,
+            None,
+            req_data.subject or "AegisFIM Cloud Hub SNS Test",
+            req_data.message or "AegisFIM test alert published via Cloud Hub.",
+            req_data.severity,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    record_audit_event(
+        event_type="CLOUD_SNS_TEST",
+        actor=str(admin_user["email"]),
+        object_key=str(result.get("topic_arn") or "sns"),
+        details={
+            "status": result.get("status"),
+            "message_id": result.get("message_id"),
+            "severity": req_data.severity,
+            "client_ip": request.client.host if request.client else "unknown",
+        },
+        db_path=db_path,
+    )
+    return JSONResponse(status_code=200, content=result)
+
+
+@app.post("/api/cloud/cloudwatch/test")
+async def api_cloud_cloudwatch_test(
+    request: Request,
+    payload: Optional[CloudWatchTestRequest] = Body(default=None),
+    admin_user: Dict[str, Any] = Depends(require_roles("ADMIN")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
+    """Ship a sample structured JSON event to CloudWatch Logs (ADMIN only)."""
+    db_path = _db_path_for(request)
+    req_data = payload or CloudWatchTestRequest()
+
+    cw_payload = {
+        "source": "AegisFIM",
+        "event_type": req_data.event or "CLOUDWATCH_TEST",
+        "actor": str(admin_user["email"]),
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        result = await asyncio.to_thread(
+            ship_cloudwatch_event,
+            None,
+            None,
+            cw_payload,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    record_audit_event(
+        event_type="CLOUD_CW_LOG_TEST",
+        actor=str(admin_user["email"]),
+        object_key=str(result.get("log_group") or "cloudwatch"),
+        details={
+            "status": result.get("status"),
+            "log_stream": result.get("log_stream"),
+            "client_ip": request.client.host if request.client else "unknown",
+        },
+        db_path=db_path,
+    )
+    return JSONResponse(status_code=200, content=result)

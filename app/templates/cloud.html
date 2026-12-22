@@ -1,0 +1,264 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token or '' }}">
+  <script src="/static/js/auth.js"></script>
+  <title>AegisFIM — Cloud Integrations Hub</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#F3F4F6',
+        'surface': '#FFFFFF',
+        'on-surface': '#000000',
+        'on-surface-muted': '#5C6370',
+        'surface-subtle': '#F9FAFB',
+        'primary': '#000000',
+        'on-primary': '#FFFFFF',
+        'mint': '#76FB91',
+        'on-mint': '#002109',
+        'mint-soft': '#C6FFC8',
+        'border': '#E5E7EB',
+        'border-strong': '#D1D5DB',
+        'tamper-red': '#EF4444',
+        'tamper-tint': '#FEF2F2',
+        'on-tamper-tint': '#991B1B',
+        'drift-amber': '#F59E0B',
+        'drift-tint': '#FFFBEB',
+        'on-drift-tint': '#92400E',
+        'verified-dot': '#10B981',
+        'verified-tint': '#ECFDF5',
+        'on-verified-tint': '#065F46',
+      },
+      borderRadius: { 'sm': '6px', 'md': '10px', 'lg': '14px', 'card': '20px', 'full': '9999px' },
+      spacing: { 'xs': '4px', 'sm': '8px', 'md': '12px', 'lg': '16px', 'xl': '20px', '2xl': '24px', '3xl': '32px' },
+      fontFamily: {
+        'display': ['"Outfit"', 'sans-serif'],
+        'headline': ['"Outfit"', 'sans-serif'],
+        'title': ['"Outfit"', 'sans-serif'],
+        'body': ['"Outfit"', 'sans-serif'],
+        'label': ['"Outfit"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.06em', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '400' }],
+      },
+    },
+  },
+};
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    [hidden] { display: none !important; }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-canvas text-on-surface font-body antialiased">
+  <div class="min-h-screen flex flex-col">
+    <header class="bg-surface border-b border-border sticky top-0 z-30">
+      <div class="max-w-[1440px] mx-auto px-xl py-md flex items-center justify-between gap-md">
+        <a href="/" class="flex items-center gap-sm shrink-0">
+          <span class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary text-on-primary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 2L4 6.5V12.5C4 17.5 7.4 21.8 12 23C16.6 21.8 20 17.5 20 12.5V6.5L12 2Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path>
+              <path d="M9 12L11 14L15.5 9.5" stroke="#76FB91" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </span>
+          <span class="font-headline text-headline-md text-on-surface tracking-tight whitespace-nowrap">AegisFIM</span>
+        </a>
+
+        <nav aria-label="Primary" class="hidden lg:flex items-center gap-xs shrink-0">
+          <a href="/" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap">Overview</a>
+          <a href="/malware" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap">Malware Scan</a>
+          <a href="/hash-compare" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap">Hash Comparison</a>
+          <a href="/vault" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap">Version Vault</a>
+          <a href="/audit" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap">Tamper-Evident Audit Log</a>
+          <a href="/cloud" aria-current="page" class="px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-lg whitespace-nowrap">Cloud Hub</a>
+          <a href="/settings" class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-lg whitespace-nowrap">Settings</a>
+        </nav>
+
+        <div class="flex items-center gap-sm shrink-0">
+          <button id="aegis-notif-bell-btn" type="button" aria-label="Notifications: 0 unread alerts" class="relative inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface border border-border text-on-surface hover:bg-surface-subtle shrink-0">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">notifications</span>
+            <span id="aegis-notif-badge" hidden aria-hidden="true" class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-tamper-red text-white font-label text-[10px] font-semibold inline-flex items-center justify-center tabular-nums"></span>
+          </button>
+          {% include "partials/user_pill.html" %}
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 w-full max-w-[1440px] mx-auto px-2xl py-2xl flex flex-col gap-xl">
+      <section class="flex flex-col md:flex-row md:items-end justify-between gap-lg">
+        <div class="flex flex-col gap-xs">
+          <p class="font-label text-label-sm uppercase text-on-surface-muted">AWS STS • S3 DISCOVERY • SNS • CLOUDWATCH</p>
+          <h1 class="font-headline text-headline-lg text-on-surface">Cloud Integrations Hub</h1>
+        </div>
+        <div class="flex flex-wrap items-center gap-sm">
+          <button id="refresh-cloud-btn" type="button" class="inline-flex items-center gap-xs px-xl py-md rounded-full bg-surface border border-border-strong text-on-surface hover:bg-surface-subtle font-label text-label-lg">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">refresh</span>
+            <span>Refresh Status</span>
+          </button>
+          {% if current_user and current_user.role == 'ADMIN' %}
+          <button id="test-sns-btn" type="button" class="inline-flex items-center gap-xs px-xl py-md rounded-full bg-primary text-on-primary hover:opacity-90 font-label text-label-lg">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">notifications_active</span>
+            <span>Send Test SNS Alert</span>
+          </button>
+          <button id="test-cw-btn" type="button" class="inline-flex items-center gap-xs px-xl py-md rounded-full bg-mint text-on-mint hover:opacity-90 font-label text-label-lg">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">cloud_upload</span>
+            <span>Ship Test Log Event</span>
+          </button>
+          {% endif %}
+        </div>
+      </section>
+
+      <p id="cloud-action-feedback" hidden class="px-xl py-md rounded-card bg-mint-soft text-on-mint font-body text-body-md"></p>
+
+      <!-- 4 AWS Integration Status Cards -->
+      <section class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-lg">
+        <article class="bg-surface border border-border rounded-card p-2xl flex flex-col gap-sm">
+          <div class="flex items-center justify-between">
+            <h2 class="font-title text-title-md">AWS STS Identity</h2>
+            <span id="sts-status-pill" class="px-sm py-0.5 rounded-full font-label text-label-sm {% if cloud_status.sts.status == 'connected' %}bg-verified-tint text-on-verified-tint{% elif cloud_status.sts.status == 'error' %}bg-tamper-tint text-on-tamper-tint{% else %}bg-drift-tint text-on-drift-tint{% endif %}">{{ cloud_status.sts.status }}</span>
+          </div>
+          <p id="sts-detail" class="font-mono text-mono-sm text-on-surface-muted break-all">{{ cloud_status.sts.arn or cloud_status.sts.detail }}</p>
+          <p id="sts-region" class="font-body text-body-sm text-on-surface-muted">Region: {{ cloud_status.region }}</p>
+        </article>
+
+        <article class="bg-surface border border-border rounded-card p-2xl flex flex-col gap-sm">
+          <div class="flex items-center justify-between">
+            <h2 class="font-title text-title-md">S3 Bucket Discovery</h2>
+            <span id="s3-status-pill" class="px-sm py-0.5 rounded-full font-label text-label-sm {% if cloud_status.s3.status == 'connected' %}bg-verified-tint text-on-verified-tint{% elif cloud_status.s3.status == 'error' %}bg-tamper-tint text-on-tamper-tint{% else %}bg-drift-tint text-on-drift-tint{% endif %}">{{ cloud_status.s3.status }}</span>
+          </div>
+          <p id="s3-count" class="font-headline text-headline-md tabular-nums">{{ cloud_status.s3.total }} Buckets</p>
+          <p id="s3-detail" class="font-body text-body-sm text-on-surface-muted">{{ cloud_status.s3.detail }}</p>
+        </article>
+
+        <article class="bg-surface border border-border rounded-card p-2xl flex flex-col gap-sm">
+          <div class="flex items-center justify-between">
+            <h2 class="font-title text-title-md">Amazon SNS Alerts</h2>
+            <span id="sns-status-pill" class="px-sm py-0.5 rounded-full font-label text-label-sm {% if cloud_status.sns.status == 'configured' %}bg-verified-tint text-on-verified-tint{% else %}bg-canvas text-on-surface-muted{% endif %}">{{ cloud_status.sns.status }}</span>
+          </div>
+          <p id="sns-arn" class="font-mono text-mono-sm text-on-surface-muted break-all">{{ cloud_status.sns.topic_arn or 'AEGIS_SNS_TOPIC_ARN unset' }}</p>
+          <p id="sns-detail" class="font-body text-body-sm text-on-surface-muted">{{ cloud_status.sns.detail }}</p>
+        </article>
+
+        <article class="bg-surface border border-border rounded-card p-2xl flex flex-col gap-sm">
+          <div class="flex items-center justify-between">
+            <h2 class="font-title text-title-md">CloudWatch Logs</h2>
+            <span id="cw-status-pill" class="px-sm py-0.5 rounded-full font-label text-label-sm {% if cloud_status.cloudwatch.status == 'configured' %}bg-verified-tint text-on-verified-tint{% else %}bg-canvas text-on-surface-muted{% endif %}">{{ cloud_status.cloudwatch.status }}</span>
+          </div>
+          <p id="cw-group" class="font-mono text-mono-sm text-on-surface-muted break-all">{{ cloud_status.cloudwatch.log_group }} / {{ cloud_status.cloudwatch.log_stream }}</p>
+          <p id="cw-detail" class="font-body text-body-sm text-on-surface-muted">{{ cloud_status.cloudwatch.detail }}</p>
+        </article>
+      </section>
+
+      <!-- Discovered S3 Buckets Table -->
+      <section class="bg-surface border border-border rounded-card p-2xl flex flex-col gap-md">
+        <div class="flex items-center justify-between">
+          <h2 class="font-headline text-headline-md">Discovered S3 Buckets (Read-Only)</h2>
+          <span id="cloud-mode-badge" class="px-md py-xs rounded-full bg-canvas border border-border font-mono text-mono-sm">{{ cloud_status.mode }}</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-border text-on-surface-muted font-label text-label-sm uppercase">
+                <th class="py-sm pr-md">Bucket Name</th>
+                <th class="py-sm px-md">Versioning Status</th>
+                <th class="py-sm pl-md text-right">Created UTC</th>
+              </tr>
+            </thead>
+            <tbody id="s3-buckets-tbody" class="divide-y divide-border">
+              {% for b in cloud_status.s3.buckets %}
+              <tr>
+                <td class="py-md pr-md font-mono text-mono-sm">{{ b.name }}</td>
+                <td class="py-md px-md font-label text-label-sm">{{ b.versioning }}</td>
+                <td class="py-md pl-md text-right font-mono text-mono-sm text-on-surface-muted">{{ b.creation_date_utc }}</td>
+              </tr>
+              {% else %}
+              <tr>
+                <td colspan="3" class="py-lg text-center font-body text-body-sm text-on-surface-muted">No live AWS S3 buckets discovered ({{ cloud_status.mode }}).</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const feedbackEl = document.getElementById("cloud-action-feedback");
+      function showFeedback(text, tone) {
+        if (!feedbackEl) return;
+        feedbackEl.textContent = text;
+        if (tone === "error") {
+          feedbackEl.className = "px-xl py-md rounded-card bg-tamper-tint text-on-tamper-tint font-body text-body-md";
+        } else if (tone === "warn") {
+          feedbackEl.className = "px-xl py-md rounded-card bg-drift-tint text-on-drift-tint font-body text-body-md";
+        } else {
+          feedbackEl.className = "px-xl py-md rounded-card bg-mint-soft text-on-mint font-body text-body-md";
+        }
+        feedbackEl.hidden = false;
+      }
+
+      const refreshBtn = document.getElementById("refresh-cloud-btn");
+      if (refreshBtn) {
+        refreshBtn.addEventListener("click", () => {
+          refreshBtn.disabled = true;
+          window.location.reload();
+        });
+      }
+
+      const snsBtn = document.getElementById("test-sns-btn");
+      if (snsBtn) {
+        snsBtn.addEventListener("click", async () => {
+          snsBtn.disabled = true;
+          try {
+            const resp = await fetch("/api/cloud/sns/test", { method: "POST" });
+            const data = await resp.json().catch(() => ({}));
+            const tone = !resp.ok || data.status === "error" ? "error" : (data.status === "unconfigured" ? "warn" : "ok");
+            showFeedback(`SNS Test: ${data.status || resp.status} — ${data.detail || ""}`, tone);
+          } catch (_err) {
+            showFeedback("Network error while contacting Cloud Hub SNS endpoint.", "error");
+          } finally {
+            snsBtn.disabled = false;
+          }
+        });
+      }
+
+      const cwBtn = document.getElementById("test-cw-btn");
+      if (cwBtn) {
+        cwBtn.addEventListener("click", async () => {
+          cwBtn.disabled = true;
+          try {
+            const resp = await fetch("/api/cloud/cloudwatch/test", { method: "POST" });
+            const data = await resp.json().catch(() => ({}));
+            const tone = !resp.ok || data.status === "error" ? "error" : (data.status === "unconfigured" ? "warn" : "ok");
+            showFeedback(`CloudWatch Test: ${data.status || resp.status} — ${data.detail || ""}`, tone);
+          } catch (_err) {
+            showFeedback("Network error while contacting Cloud Hub CloudWatch endpoint.", "error");
+          } finally {
+            cwBtn.disabled = false;
+          }
+        });
+      }
+    })();
+  </script>
+  {% include "partials/notification_drawer.html" %}
+  <script src="/static/js/notifications.js" defer></script>
+</body></html>
