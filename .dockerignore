@@ -1,0 +1,35 @@
+# Python / virtualenvs / caches
+.venv/
+venv/
+**/__pycache__/
+**/*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Version control & editor metadata
+.git/
+.gitignore
+.vscode/
+.idea/
+
+# Environment & local databases
+**/.env
+**/.env.*
+!.env.example
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.db-journal
+**/*.sqlite
+**/*.sqlite3
+
+# Local runtime state, sample artifacts & tests
+local_cloud_bucket/
+.aegis_vault/
+.quarantine/
+stitch_design/
+spoofed_invoice.pdf
+tests/
+**/*.log

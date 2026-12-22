@@ -1,0 +1,36 @@
+services:
+  aegisfim:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aegisfim
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AEGIS_ENV: production
+      DB_PATH: /data/aegisfim.db
+      AEGIS_DB_PATH: /data/aegisfim.db
+      LOCAL_BUCKET_DIR: /data/local_cloud_bucket
+      LOCAL_VAULT_DIR: /data/.aegis_vault
+    volumes:
+      - aegis_data:/data
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; opener = urllib.request.build_opener(urllib.request.ProxyHandler({})); resp = opener.open('http://127.0.0.1:8000/readyz', timeout=3); assert resp.status == 200"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  aegis_data:

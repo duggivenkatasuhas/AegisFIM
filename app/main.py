@@ -5,6 +5,7 @@ from contextlib import aclosing, asynccontextmanager
 from datetime import datetime, timezone
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -69,6 +70,7 @@ from app.config import (
 from app.database import (
     count_unread_notifications,
     delete_session,
+    get_db,
     get_monitored_object,
     get_notification_preferences,
     get_object_version,
@@ -355,6 +357,48 @@ async def _redirect_to_login_handler(
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+_logger = logging.getLogger("aegisfim.health")
+
+
+def _check_sqlite_readiness(db_path: Optional[str]) -> None:
+    """Run a read-only readiness check against an initialized SQLite database."""
+    target = db_path or settings.DB_PATH
+    if target != ":memory:":
+        db_file = Path(target)
+        if not db_file.is_file():
+            raise FileNotFoundError("Database file does not exist.")
+        conn = sqlite3.connect(f"{db_file.resolve().as_uri()}?mode=ro", uri=True, timeout=2.0)
+    else:
+        conn = sqlite3.connect(":memory:", timeout=2.0)
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='system_settings' LIMIT 1;"
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("Database schema not initialized.")
+    finally:
+        conn.close()
+
+
+@app.get("/healthz")
+async def healthz() -> JSONResponse:
+    """Unauthenticated liveness probe (never touches SQLite or external services)."""
+    return JSONResponse(status_code=200, content={"status": "ok", "service": "aegisfim"})
+
+
+@app.get("/readyz")
+async def readyz(request: Request) -> JSONResponse:
+    """Unauthenticated readiness probe verifying SQLite connectivity."""
+    db_path = _db_path_for(request)
+    try:
+        await asyncio.to_thread(_check_sqlite_readiness, db_path)
+    except Exception as exc:
+        _logger.warning("Readiness check failed: %s", type(exc).__name__)
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "database": "error"},
+        )
+    return JSONResponse(status_code=200, content={"status": "ready", "database": "ok"})
 
 
 class RollbackRequest(BaseModel):

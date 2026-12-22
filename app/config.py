@@ -23,6 +23,7 @@ DEFAULT_DEV_HMAC_KEY = "aegisfim-dev-hmac-secret-key-change-in-prod"
 KNOWN_PLACEHOLDER_HMAC_KEYS = {
     DEFAULT_DEV_HMAC_KEY,
     "change-me-to-a-secure-random-hex-key",
+    "replace-with-at-least-32-byte-random-hex-secret",
     "change-me",
     "secret",
 }
@@ -90,7 +91,8 @@ class Settings:
     AUDIT_HMAC_KEY: str = field(
         default_factory=lambda: (
             os.getenv("AUDIT_HMAC_KEY")
-            or os.getenv("AEGIS_AUDIT_HMAC_KEY", DEFAULT_DEV_HMAC_KEY)
+            or os.getenv("AEGIS_AUDIT_HMAC_KEY")
+            or os.getenv("AEGIS_HMAC_KEY", DEFAULT_DEV_HMAC_KEY)
         )
     )
     SCAN_INTERVAL_SECONDS: int = field(
@@ -132,6 +134,7 @@ def get_active_hmac_key() -> str:
     return (
         os.getenv("AUDIT_HMAC_KEY")
         or os.getenv("AEGIS_AUDIT_HMAC_KEY")
+        or os.getenv("AEGIS_HMAC_KEY")
         or settings.AUDIT_HMAC_KEY
     )
 
@@ -376,20 +379,26 @@ def validate_s3_bucket_name(bucket_name: str) -> str:
 def validate_local_vault_dir(
     vault_dir: str, *, bucket_dir: Optional[Path] = None
 ) -> str:
-    """Validate local vault directory path as a safe workspace-relative subdirectory."""
+    """Validate local vault directory path as a safe workspace-relative or /data subdirectory."""
     cleaned = vault_dir.strip()
     if not cleaned or "\x00" in cleaned:
         raise ValueError("local_vault_dir must not be empty.")
-    if cleaned.startswith("/") or cleaned.startswith("\\") or ":" in cleaned:
-        raise ValueError("local_vault_dir must be a relative path inside the workspace.")
     normalized = cleaned.replace("\\", "/")
     parts = [part for part in normalized.split("/") if part != ""]
     if not parts or any(part in {".", ".."} for part in parts):
         raise ValueError("local_vault_dir contains forbidden path traversal segments.")
-    if parts[0].lower() == "app":
-        raise ValueError("local_vault_dir must not overlap application source directories.")
 
-    resolved = (Path.cwd() / Path(*parts)).resolve()
+    if cleaned.startswith("/data/") and len(parts) >= 2:
+        resolved = Path(cleaned).resolve()
+        result_path = "/" + "/".join(parts)
+    elif cleaned.startswith("/") or cleaned.startswith("\\") or ":" in cleaned:
+        raise ValueError("local_vault_dir must be a relative path inside the workspace.")
+    else:
+        if parts[0].lower() == "app":
+            raise ValueError("local_vault_dir must not overlap application source directories.")
+        resolved = (Path.cwd() / Path(*parts)).resolve()
+        result_path = "/".join(parts)
+
     if bucket_dir is not None:
         bucket_resolved = bucket_dir.resolve()
         if (
@@ -398,7 +407,7 @@ def validate_local_vault_dir(
             or bucket_resolved.is_relative_to(resolved)
         ):
             raise ValueError("local_vault_dir must be isolated from local_bucket_dir.")
-    return "/".join(parts)
+    return result_path
 
 
 def get_runtime_policy(db_path: Optional[str] = None) -> Dict[str, Any]:
