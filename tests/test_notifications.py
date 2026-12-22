@@ -303,6 +303,7 @@ def test_sse_stream_endpoint_and_broker_multitab_cleanup(isolated_client) -> Non
         page = client.get(route)
         assert page.status_code == 200
         assert "aegis-notif-bell-btn" in page.text
+        assert "aegis-desktop-notif-btn" in page.text
         assert "/static/js/notifications.js" in page.text
 
 

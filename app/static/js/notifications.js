@@ -8,6 +8,8 @@
   const closeBtn = document.getElementById("aegis-notif-close");
   const markAllBtn = document.getElementById("aegis-notif-mark-all");
   const testBtn = document.getElementById("aegis-notif-test-btn");
+  const desktopBtn = document.getElementById("aegis-desktop-notif-btn");
+  const desktopLabelEl = document.getElementById("aegis-desktop-notif-label");
   const listEl = document.getElementById("aegis-notif-list");
   const subtitleEl = document.getElementById("aegis-notif-subtitle");
   const feedbackEl = document.getElementById("aegis-notif-feedback");
@@ -17,10 +19,69 @@
     return;
   }
 
+  const DESKTOP_PREF_KEY = "aegisfim_desktop_alerts";
   let itemsCache = [];
   let unreadCount = 0;
   let feedbackTimer = null;
   let sseSource = null;
+
+  function isDesktopAlertsEnabled() {
+    try {
+      return window.localStorage.getItem(DESKTOP_PREF_KEY) === "enabled";
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function setDesktopAlertsEnabled(enabled) {
+    try {
+      window.localStorage.setItem(DESKTOP_PREF_KEY, enabled ? "enabled" : "disabled");
+    } catch (_err) {}
+  }
+
+  function syncDesktopButton() {
+    if (!desktopBtn || !desktopLabelEl) return;
+    if (typeof Notification === "undefined") {
+      desktopBtn.disabled = true;
+      desktopLabelEl.textContent = "Desktop Alerts Unsupported";
+      return;
+    }
+    if (Notification.permission === "denied") {
+      desktopLabelEl.textContent = "Desktop Alerts Blocked";
+      desktopBtn.className =
+        "inline-flex items-center gap-xs px-md py-xs rounded-full bg-tamper-tint border border-border text-on-tamper-tint font-label text-label-sm";
+      return;
+    }
+    if (Notification.permission === "granted" && isDesktopAlertsEnabled()) {
+      desktopLabelEl.textContent = "Desktop Alerts On";
+      desktopBtn.className =
+        "inline-flex items-center gap-xs px-md py-xs rounded-full bg-mint-soft border border-mint text-on-mint font-label text-label-sm hover:opacity-90 transition-opacity";
+      return;
+    }
+    desktopLabelEl.textContent = "Enable Desktop Alerts";
+    desktopBtn.className =
+      "inline-flex items-center gap-xs px-md py-xs rounded-full bg-surface border border-border-strong text-on-surface font-label text-label-sm hover:bg-canvas transition-colors";
+  }
+
+  function maybeFireDesktopNotification(item) {
+    if (typeof Notification === "undefined") return;
+    if (Notification.permission !== "granted" || !isDesktopAlertsEnabled()) return;
+    const sev = String(item.severity || "").toUpperCase();
+    if (sev !== "CRITICAL" && sev !== "HIGH") return;
+    try {
+      const osNotif = new Notification(String(item.title || "AegisFIM Security Alert"), {
+        body: String(item.message || ""),
+        tag: String(item.id || ""),
+      });
+      osNotif.onclick = () => {
+        try {
+          window.focus();
+        } catch (_err) {}
+        openDrawer();
+        osNotif.close();
+      };
+    } catch (_err) {}
+  }
 
   function severityBadgeClasses(severity) {
     const sev = String(severity || "INFO").toUpperCase();
@@ -241,6 +302,31 @@
     });
   }
 
+  if (desktopBtn) {
+    desktopBtn.addEventListener("click", async () => {
+      if (typeof Notification === "undefined") return;
+      if (Notification.permission === "granted" && isDesktopAlertsEnabled()) {
+        setDesktopAlertsEnabled(false);
+        syncDesktopButton();
+        showFeedback("Desktop alerts disabled.", false);
+        return;
+      }
+      try {
+        const permission = await Notification.requestPermission();
+        if (permission === "granted") {
+          setDesktopAlertsEnabled(true);
+          showFeedback("Desktop alerts enabled for CRITICAL and HIGH events.", false);
+        } else {
+          setDesktopAlertsEnabled(false);
+          showFeedback("Desktop alert permission was not granted.", true);
+        }
+      } catch (_err) {
+        showFeedback("Unable to request desktop alert permission.", true);
+      }
+      syncDesktopButton();
+    });
+  }
+
   function connectSse() {
     if (typeof EventSource === "undefined") return;
     sseSource = new EventSource("/api/notifications/stream");
@@ -277,6 +363,7 @@
         }
         itemsCache = [item, ...itemsCache.filter((existing) => existing.id !== item.id)].slice(0, 50);
         renderNotifications();
+        maybeFireDesktopNotification(item);
       } catch (_err) {}
     });
 
@@ -292,6 +379,7 @@
     }
   });
 
+  syncDesktopButton();
   loadNotifications();
   connectSse();
 })();
