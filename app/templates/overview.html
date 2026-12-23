@@ -311,9 +311,19 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         <!-- Left Wide White Card (~68% width = 8 cols) -->
         <article data-component-id="card-objects-table" data-component-type="card" data-component-variant="elevated" class="lg:col-span-8 bg-surface border border-border rounded-card p-xl flex flex-col gap-lg">
           <header class="flex flex-col xl:flex-row xl:items-center justify-between gap-md">
-            <div class="flex items-center gap-sm">
+            <div class="flex items-center gap-sm flex-wrap">
               <span class="material-symbols-outlined text-[20px] text-on-surface-muted" aria-hidden="true">folder_managed</span>
               <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Monitored Cloud Objects</h2>
+              {% if active_maintenance %}
+              <span class="inline-flex items-center gap-xs px-md py-0.5 rounded-full bg-drift-tint text-on-drift-tint font-label text-label-sm" title="{{ active_maintenance.label }}">
+                MAINTENANCE{% if active_maintenance.ticket_id %} ({{ active_maintenance.ticket_id }}){% endif %}
+              </span>
+              {% endif %}
+              {% if current_user and current_user.role == 'ADMIN' %}
+              <button id="open-maint-modal-btn" type="button" class="px-md py-0.5 rounded-full bg-canvas border border-border-strong hover:bg-surface-subtle font-label text-label-sm text-on-surface">
+                {% if active_maintenance %}Manage Maintenance{% else %}+ Maintenance Window{% endif %}
+              </button>
+              {% endif %}
             </div>
 
             <!-- Filter Tabs -->
@@ -416,6 +426,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
                   <td class="py-md pl-xs text-right whitespace-nowrap">
                     <div class="inline-flex items-center justify-end gap-xs">
                       <a href="/hash-compare?object_key={{ obj.object_key | urlencode }}" class="font-body text-body-sm text-on-surface-muted hover:text-on-surface transition-colors duration-state-change" data-design-text-token="body-sm">Inspect</a>
+                      <button type="button" data-diff-key="{{ obj.object_key }}" class="view-diff-btn font-body text-body-sm text-on-surface-muted hover:text-on-surface transition-colors duration-state-change" data-design-text-token="body-sm">View Diff</button>
                       <button type="button" data-tamper-key="{{ obj.object_key }}" class="simulate-tamper-btn font-body text-body-sm text-on-surface-muted hover:text-on-tamper-tint transition-colors duration-state-change" data-design-text-token="body-sm">Tamper</button>
                       <button type="button" data-rollback-key="{{ obj.object_key }}" data-rollback-version="{{ obj.current_version }}" class="quick-rollback-btn font-body text-body-sm {% if obj.status != 'VERIFIED' %}text-on-surface underline{% else %}text-on-surface-muted hover:text-on-surface{% endif %} transition-colors duration-state-change" data-design-text-token="body-sm">Rollback</button>
                     </div>
@@ -644,8 +655,120 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           if (resp.ok) window.location.reload();
         });
       });
+
+      const diffModal = document.getElementById('semantic-diff-modal');
+      const diffTitle = document.getElementById('semantic-diff-title');
+      const diffSummary = document.getElementById('semantic-diff-summary');
+      const diffBody = document.getElementById('semantic-diff-body');
+      const closeDiffBtn = document.getElementById('close-diff-modal-btn');
+      if (closeDiffBtn && diffModal) {
+        closeDiffBtn.addEventListener('click', () => { diffModal.hidden = true; });
+      }
+      document.querySelectorAll('.view-diff-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const key = btn.getAttribute('data-diff-key');
+          if (!key || !diffModal) return;
+          diffTitle.textContent = `Config Diff: ${key}`;
+          diffSummary.textContent = 'Loading diff...';
+          diffBody.replaceChildren();
+          diffModal.hidden = false;
+          const resp = await fetch('/api/objects/' + encodeURI(key) + '/diff');
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            diffSummary.textContent = data.detail || 'Diff unavailable for this file.';
+            return;
+          }
+          diffSummary.textContent = data.summary || '';
+          for (const line of data.lines || []) {
+            const row = document.createElement('div');
+            const cls =
+              line.type === 'added'
+                ? 'bg-mint-soft text-on-mint px-sm py-0.5'
+                : line.type === 'removed'
+                ? 'bg-tamper-tint text-on-tamper-tint px-sm py-0.5'
+                : line.type === 'hunk'
+                ? 'bg-canvas text-on-surface-muted px-sm py-0.5 font-semibold'
+                : 'px-sm py-0.5 text-on-surface';
+            row.className = 'font-mono text-mono-sm whitespace-pre-wrap ' + cls;
+            const prefix = line.type === 'added' ? '+ ' : line.type === 'removed' ? '- ' : '  ';
+            row.textContent = line.type === 'hunk' ? line.text : prefix + line.text;
+            diffBody.appendChild(row);
+          }
+        });
+      });
+
+      const maintModal = document.getElementById('maintenance-modal');
+      const openMaintBtn = document.getElementById('open-maint-modal-btn');
+      const closeMaintBtn = document.getElementById('close-maint-modal-btn');
+      if (openMaintBtn && maintModal) {
+        openMaintBtn.addEventListener('click', () => { maintModal.hidden = false; });
+      }
+      if (closeMaintBtn && maintModal) {
+        closeMaintBtn.addEventListener('click', () => { maintModal.hidden = true; });
+      }
+      const maintForm = document.getElementById('maintenance-form');
+      if (maintForm) {
+        maintForm.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          const label = document.getElementById('maint-label-input').value.trim();
+          const ticketId = document.getElementById('maint-ticket-input').value.trim();
+          const duration = Number(document.getElementById('maint-duration-input').value || 60);
+          const resp = await fetch('/api/maintenance', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ label, ticket_id: ticketId, duration_minutes: duration }),
+          });
+          if (resp.ok) window.location.reload();
+        });
+      }
+      const endMaintBtn = document.getElementById('end-maint-btn');
+      if (endMaintBtn) {
+        endMaintBtn.addEventListener('click', async () => {
+          const wid = endMaintBtn.getAttribute('data-window-id');
+          if (!wid) return;
+          const resp = await fetch(`/api/maintenance/${encodeURIComponent(wid)}/close`, { method: 'POST' });
+          if (resp.ok) window.location.reload();
+        });
+      }
     })();
   </script>
+
+  <!-- Semantic Config Diff Modal -->
+  <div id="semantic-diff-modal" hidden class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-lg">
+    <div class="bg-surface border border-border rounded-card w-full max-w-3xl max-h-[80vh] flex flex-col p-2xl gap-md">
+      <div class="flex items-center justify-between gap-sm border-b border-border pb-md">
+        <div>
+          <h3 id="semantic-diff-title" class="font-headline text-headline-md text-on-surface">Config Diff</h3>
+          <p id="semantic-diff-summary" class="font-mono text-mono-sm text-on-surface-muted"></p>
+        </div>
+        <button id="close-diff-modal-btn" type="button" class="px-md py-xs rounded-full bg-canvas border border-border font-label text-label-sm">Close</button>
+      </div>
+      <div id="semantic-diff-body" class="overflow-y-auto flex flex-col gap-0.5 border border-border rounded-lg p-sm bg-canvas"></div>
+    </div>
+  </div>
+
+  <!-- Maintenance Window Modal -->
+  <div id="maintenance-modal" hidden class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-lg">
+    <div class="bg-surface border border-border rounded-card w-full max-w-md flex flex-col p-2xl gap-md">
+      <div class="flex items-center justify-between border-b border-border pb-sm">
+        <h3 class="font-headline text-headline-md text-on-surface">Maintenance Window</h3>
+        <button id="close-maint-modal-btn" type="button" class="px-md py-xs rounded-full bg-canvas border border-border font-label text-label-sm">Close</button>
+      </div>
+      {% if active_maintenance %}
+      <div class="p-md rounded-lg bg-drift-tint text-on-drift-tint flex flex-col gap-xs">
+        <p class="font-title text-title-md">Active: {{ active_maintenance.label }}</p>
+        <p class="font-mono text-mono-sm">Ticket: {{ active_maintenance.ticket_id or 'N/A' }} • Ends: {{ active_maintenance.end_at }}</p>
+        <button id="end-maint-btn" type="button" data-window-id="{{ active_maintenance.id }}" class="mt-xs self-start px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-sm">End Window Early</button>
+      </div>
+      {% endif %}
+      <form id="maintenance-form" class="flex flex-col gap-sm">
+        <input id="maint-label-input" type="text" required placeholder="Maintenance label (e.g., Release v2.4)" class="px-md py-sm rounded-lg bg-canvas border border-border font-body text-body-sm">
+        <input id="maint-ticket-input" type="text" placeholder="Ticket ID (e.g., CHG-4021)" class="px-md py-sm rounded-lg bg-canvas border border-border font-mono text-mono-sm">
+        <input id="maint-duration-input" type="number" min="1" max="10080" value="60" class="px-md py-sm rounded-lg bg-canvas border border-border font-mono text-mono-sm">
+        <button type="submit" class="px-xl py-sm rounded-full bg-primary text-on-primary font-label text-label-md">Start Maintenance Window</button>
+      </form>
+    </div>
+  </div>
 
 
   {% include "partials/notification_drawer.html" %}

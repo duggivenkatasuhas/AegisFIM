@@ -1,11 +1,12 @@
 """Centralized Notification Engine, SSE Broker, and SSRF-safe Webhook Dispatcher."""
 
 import asyncio
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import threading
 import time
-from typing import Any, AsyncIterator, Dict, Optional
+from typing import Any, AsyncIterator, Deque, Dict, Optional, Tuple
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -313,6 +314,83 @@ def emit_notification_best_effort(*args: Any, **kwargs: Any) -> Optional[Dict[st
         return create_notification(*args, **kwargs)
     except Exception:
         return None
+
+
+BURST_WINDOW_SECONDS = 5.0
+BURST_THRESHOLD = 5
+_burst_lock = threading.Lock()
+_burst_buckets: Dict[Tuple[str, str], Deque[Tuple[float, str]]] = {}
+
+
+def reset_burst_grouper() -> None:
+    """Clear in-memory sliding-window burst tracking (primarily for tests)."""
+    with _burst_lock:
+        _burst_buckets.clear()
+
+
+def emit_burst_aware_notification(
+    event_type: str,
+    title: str,
+    message: str,
+    *,
+    severity: str = "INFO",
+    object_key: str = "",
+    dedup_key: str = "",
+    metadata: Optional[Dict[str, Any]] = None,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Emit an alert or bundle 5+ rapid events in the same directory into a single BURST_ALERT."""
+    parent_dir = object_key.rsplit("/", 1)[0] if "/" in object_key else "(root)"
+    scope = db_path or "default"
+    now_mono = time.monotonic()
+
+    with _burst_lock:
+        bucket = _burst_buckets.setdefault((scope, parent_dir), deque())
+        while bucket and (now_mono - bucket[0][0]) > BURST_WINDOW_SECONDS:
+            bucket.popleft()
+        bucket.append((now_mono, object_key))
+        count = len(bucket)
+        elapsed = max(0.1, now_mono - bucket[0][0]) if count > 1 else 0.1
+        sample_keys = sorted({k for _, k in bucket if k})[:5]
+
+    if count < BURST_THRESHOLD:
+        return emit_notification_best_effort(
+            event_type=event_type,
+            title=title,
+            message=message,
+            severity=severity,
+            object_key=object_key,
+            dedup_key=dedup_key,
+            metadata=metadata,
+            db_path=db_path,
+        )
+
+    if count == BURST_THRESHOLD:
+        burst_meta = dict(metadata or {})
+        burst_meta.update(
+            {
+                "is_burst": True,
+                "parent_dir": parent_dir,
+                "burst_count": count,
+                "sample_keys": sample_keys,
+            }
+        )
+        return emit_notification_best_effort(
+            event_type="BURST_ALERT",
+            title=f"Alert Burst in {parent_dir}",
+            message=(
+                f"{count}+ files modified in {parent_dir} over {elapsed:.1f}s "
+                "— likely bulk deploy or ransomware."
+            ),
+            severity="INFO" if burst_meta.get("maintenance_tag") else "CRITICAL",
+            object_key=f"{parent_dir}/",
+            dedup_key=f"burst:{parent_dir}",
+            metadata=burst_meta,
+            db_path=db_path,
+            bypass_threshold=True,
+        )
+
+    return None
 
 
 def trigger_test_notification(db_path: Optional[str] = None) -> Dict[str, Any]:

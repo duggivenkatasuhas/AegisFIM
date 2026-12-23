@@ -153,17 +153,49 @@
       const topRow = document.createElement("div");
       topRow.className = "flex items-center justify-between gap-sm";
 
+      const leftMeta = document.createElement("div");
+      leftMeta.className = "flex items-center gap-xs flex-wrap";
+
       const sevPill = document.createElement("span");
       sevPill.className =
         "px-sm py-0.5 rounded-full font-label text-label-sm " +
         severityBadgeClasses(item.severity);
       sevPill.textContent = String(item.severity || "INFO");
+      leftMeta.appendChild(sevPill);
+
+      let parsedMeta = {};
+      try {
+        parsedMeta =
+          typeof item.metadata_json === "string"
+            ? JSON.parse(item.metadata_json || "{}")
+            : item.metadata_json || {};
+      } catch (_err) {
+        parsedMeta = {};
+      }
+
+      if (item.event_type === "BURST_ALERT" || parsedMeta.is_burst) {
+        const burstPill = document.createElement("span");
+        burstPill.className =
+          "px-sm py-0.5 rounded-full bg-tamper-tint text-on-tamper-tint font-label text-label-sm";
+        burstPill.textContent = "BURST";
+        leftMeta.appendChild(burstPill);
+      }
+
+      if (parsedMeta.maintenance_tag === "approved_maintenance") {
+        const maintPill = document.createElement("span");
+        maintPill.className =
+          "px-sm py-0.5 rounded-full bg-drift-tint text-on-drift-tint font-label text-label-sm";
+        maintPill.textContent = parsedMeta.ticket_id
+          ? `MAINTENANCE (${parsedMeta.ticket_id})`
+          : "MAINTENANCE";
+        leftMeta.appendChild(maintPill);
+      }
 
       const timeEl = document.createElement("span");
       timeEl.className = "font-mono text-mono-sm text-on-surface-muted";
       timeEl.textContent = formatUtc(item.created_at_utc);
 
-      topRow.appendChild(sevPill);
+      topRow.appendChild(leftMeta);
       topRow.appendChild(timeEl);
 
       const titleEl = document.createElement("h3");

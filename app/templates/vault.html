@@ -262,17 +262,20 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Version Timeline &amp; Transactional Rollback</h2>
               <p id="selected-object-path" class="font-mono text-mono-sm text-on-surface-muted" data-design-text-token="mono-sm">{{ selected.object_key }}</p>
             </div>
-            {% if selected.status == 'VERIFIED' %}
-            <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-verified-tint text-on-verified-tint">
-              <span class="w-2 h-2 rounded-full bg-verified-dot" aria-hidden="true"></span>
-              <span class="font-label text-label-sm" data-design-text-token="label-sm">Live Object Verified</span>
-            </span>
-            {% else %}
-            <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-tamper-tint text-on-tamper-tint border border-tamper-red">
-              <span class="w-2 h-2 rounded-full bg-tamper-red" aria-hidden="true"></span>
-              <span class="font-label text-label-sm" data-design-text-token="label-sm">Live Object {{ selected.status }}</span>
-            </span>
-            {% endif %}
+            <div class="flex items-center gap-sm flex-wrap">
+              <button type="button" data-diff-key="{{ selected.object_key }}" class="view-diff-btn px-md py-xs rounded-full bg-canvas border border-border-strong hover:bg-surface-subtle font-label text-label-sm text-on-surface">View Diff</button>
+              {% if selected.status == 'VERIFIED' %}
+              <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-verified-tint text-on-verified-tint">
+                <span class="w-2 h-2 rounded-full bg-verified-dot" aria-hidden="true"></span>
+                <span class="font-label text-label-sm" data-design-text-token="label-sm">Live Object Verified</span>
+              </span>
+              {% else %}
+              <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-tamper-tint text-on-tamper-tint border border-tamper-red">
+                <span class="w-2 h-2 rounded-full bg-tamper-red" aria-hidden="true"></span>
+                <span class="font-label text-label-sm" data-design-text-token="label-sm">Live Object {{ selected.status }}</span>
+              </span>
+              {% endif %}
+            </div>
           </header>
 
           <!-- Chronological Historical Versions -->
@@ -381,8 +384,62 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           );
         });
       }
+
+      const diffModal = document.getElementById('vault-diff-modal');
+      const diffTitle = document.getElementById('vault-diff-title');
+      const diffSummary = document.getElementById('vault-diff-summary');
+      const diffBody = document.getElementById('vault-diff-body');
+      const closeDiffBtn = document.getElementById('close-vault-diff-btn');
+      if (closeDiffBtn && diffModal) {
+        closeDiffBtn.addEventListener('click', () => { diffModal.hidden = true; });
+      }
+      document.querySelectorAll('.view-diff-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const key = btn.getAttribute('data-diff-key');
+          if (!key || !diffModal) return;
+          diffTitle.textContent = `Config Diff: ${key}`;
+          diffSummary.textContent = 'Loading diff...';
+          diffBody.replaceChildren();
+          diffModal.hidden = false;
+          const resp = await fetch('/api/objects/' + encodeURI(key) + '/diff');
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            diffSummary.textContent = data.detail || 'Diff unavailable for this file.';
+            return;
+          }
+          diffSummary.textContent = data.summary || '';
+          for (const line of data.lines || []) {
+            const row = document.createElement('div');
+            const cls =
+              line.type === 'added'
+                ? 'bg-mint-soft text-on-mint px-sm py-0.5'
+                : line.type === 'removed'
+                ? 'bg-tamper-tint text-on-tamper-tint px-sm py-0.5'
+                : line.type === 'hunk'
+                ? 'bg-canvas text-on-surface-muted px-sm py-0.5 font-semibold'
+                : 'px-sm py-0.5 text-on-surface';
+            row.className = 'font-mono text-mono-sm whitespace-pre-wrap ' + cls;
+            const prefix = line.type === 'added' ? '+ ' : line.type === 'removed' ? '- ' : '  ';
+            row.textContent = line.type === 'hunk' ? line.text : prefix + line.text;
+            diffBody.appendChild(row);
+          }
+        });
+      });
     })();
   </script>
+
+  <div id="vault-diff-modal" hidden class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-lg">
+    <div class="bg-surface border border-border rounded-card w-full max-w-3xl max-h-[80vh] flex flex-col p-2xl gap-md">
+      <div class="flex items-center justify-between gap-sm border-b border-border pb-md">
+        <div>
+          <h3 id="vault-diff-title" class="font-headline text-headline-md text-on-surface">Config Diff</h3>
+          <p id="vault-diff-summary" class="font-mono text-mono-sm text-on-surface-muted"></p>
+        </div>
+        <button id="close-vault-diff-btn" type="button" class="px-md py-xs rounded-full bg-canvas border border-border font-label text-label-sm">Close</button>
+      </div>
+      <div id="vault-diff-body" class="overflow-y-auto flex flex-col gap-0.5 border border-border rounded-lg p-sm bg-canvas"></div>
+    </div>
+  </div>
 
 
   {% include "partials/notification_drawer.html" %}

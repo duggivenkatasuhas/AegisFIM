@@ -15,6 +15,7 @@ from botocore.exceptions import ClientError
 from app.audit import record_audit_event
 from app.config import get_runtime_policy, settings
 from app.database import (
+    get_active_maintenance_window,
     get_monitored_object,
     get_object_version,
     get_object_versions,
@@ -25,7 +26,7 @@ from app.database import (
 from app.hashing import _validate_algorithm, compare_digests, compute_stream_hash
 from app.locks import get_object_lock
 from app.metadata import compare_metadata, extract_metadata_snapshot
-from app.notifications import emit_notification_best_effort
+from app.notifications import emit_burst_aware_notification
 from app.scanner import scan_and_record
 from app.storage import StorageClient, get_storage_client
 
@@ -229,6 +230,16 @@ def verify_object_integrity(
             raise KeyError(f"Object '{safe_key}' is not registered in monitored_objects.")
 
         now_iso = _utc_now_iso()
+        active_window = get_active_maintenance_window(now_iso, db_path=db_path)
+        maint_meta: Dict[str, Any] = (
+            {
+                "maintenance_tag": "approved_maintenance",
+                "maintenance_window_id": active_window["id"],
+                "ticket_id": active_window.get("ticket_id", ""),
+            }
+            if active_window
+            else {}
+        )
 
         try:
             live_meta = client.head_object(safe_key)
@@ -255,16 +266,21 @@ def verify_object_integrity(
                 actor=actor,
                 object_key=safe_key,
                 before_digest=baseline["baseline_digest"],
-                details={"bucket_name": baseline["bucket_name"]},
+                details={"bucket_name": baseline["bucket_name"], **maint_meta},
                 db_path=db_path,
             )
-            emit_notification_best_effort(
+            emit_burst_aware_notification(
                 event_type="OBJECT_MISSING",
-                title=f"Monitored Object Missing: {safe_key}",
+                title=(
+                    f"[MAINTENANCE] Monitored Object Missing: {safe_key}"
+                    if active_window
+                    else f"Monitored Object Missing: {safe_key}"
+                ),
                 message=f"Object '{safe_key}' is no longer present in bucket '{baseline['bucket_name']}'.",
-                severity="CRITICAL",
+                severity="INFO" if active_window else "CRITICAL",
                 object_key=safe_key,
                 dedup_key=f"missing:{safe_key}",
+                metadata=maint_meta,
                 db_path=db_path,
             )
             return {
@@ -274,6 +290,7 @@ def verify_object_integrity(
                 "digest_comparison": None,
                 "metadata_comparison": None,
                 "last_scanned_utc": now_iso,
+                **maint_meta,
             }
 
         live_hash = compute_stream_hash(
@@ -312,6 +329,7 @@ def verify_object_integrity(
                     "algorithm": baseline["algorithm"],
                     "char_similarity_pct": digest_cmp["char_similarity_pct"],
                     "bit_similarity_pct": digest_cmp["bit_similarity_pct"],
+                    **maint_meta,
                 },
                 db_path=db_path,
             )
@@ -323,7 +341,7 @@ def verify_object_integrity(
                 object_key=safe_key,
                 before_digest=baseline["baseline_digest"],
                 after_digest=live_hash["digest"],
-                details={"changed_fields": meta_cmp["changed_fields"]},
+                details={"changed_fields": meta_cmp["changed_fields"], **maint_meta},
                 db_path=db_path,
             )
         else:
@@ -348,29 +366,39 @@ def verify_object_integrity(
         )
 
         if new_status == "TAMPERED":
-            emit_notification_best_effort(
+            emit_burst_aware_notification(
                 event_type="TAMPER_DETECTED",
-                title=f"Integrity Tamper Detected: {safe_key}",
+                title=(
+                    f"[MAINTENANCE] Integrity Tamper Detected: {safe_key}"
+                    if active_window
+                    else f"Integrity Tamper Detected: {safe_key}"
+                ),
                 message=(
                     f"Cryptographic digest mismatch ({baseline['algorithm'].upper()}); "
                     f"bit similarity {digest_cmp['bit_similarity_pct']}%."
                 ),
-                severity="CRITICAL",
+                severity="INFO" if active_window else "CRITICAL",
                 object_key=safe_key,
                 dedup_key=f"tamper:{safe_key}",
+                metadata=maint_meta,
                 db_path=db_path,
             )
         elif new_status == "METADATA_DRIFT":
             changed_names = ", ".join(
                 str(c.get("field", "")) for c in meta_cmp["changed_fields"]
             )
-            emit_notification_best_effort(
+            emit_burst_aware_notification(
                 event_type="METADATA_DRIFT",
-                title=f"Security Metadata Drift: {safe_key}",
+                title=(
+                    f"[MAINTENANCE] Security Metadata Drift: {safe_key}"
+                    if active_window
+                    else f"Security Metadata Drift: {safe_key}"
+                ),
                 message=f"Security-sensitive metadata changed: {changed_names or 'unknown'}.",
-                severity="HIGH",
+                severity="INFO" if active_window else "HIGH",
                 object_key=safe_key,
                 dedup_key=f"drift:{safe_key}",
+                metadata=maint_meta,
                 db_path=db_path,
             )
 
@@ -378,6 +406,7 @@ def verify_object_integrity(
             "object_key": safe_key,
             "status": new_status,
             "is_verified": new_status == "VERIFIED",
+            **maint_meta,
             "digest_comparison": digest_cmp,
             "metadata_comparison": meta_cmp,
             "last_scanned_utc": now_iso,

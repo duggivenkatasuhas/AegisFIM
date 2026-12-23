@@ -2,7 +2,8 @@
 
 import asyncio
 from contextlib import aclosing, asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import difflib
 import io
 import json
 import logging
@@ -68,8 +69,10 @@ from app.config import (
     validate_webhook_url,
 )
 from app.database import (
+    close_maintenance_window,
     count_unread_notifications,
     delete_session,
+    get_active_maintenance_window,
     get_db,
     get_monitored_object,
     get_notification_preferences,
@@ -78,7 +81,9 @@ from app.database import (
     get_session_with_user,
     get_user_by_email,
     init_db,
+    insert_maintenance_window,
     insert_user,
+    list_maintenance_windows,
     list_malware_scans,
     list_monitored_objects,
     list_notifications,
@@ -454,6 +459,14 @@ class CloudWatchTestRequest(BaseModel):
     """Validated payload for ADMIN-only CloudWatch test events (uses configured log group/stream)."""
 
     event: Optional[StrictStr] = Field(default="CLOUDWATCH_TEST", max_length=128)
+
+
+class MaintenanceCreateRequest(BaseModel):
+    """Payload for creating an ADMIN-approved maintenance window."""
+
+    label: StrictStr = Field(min_length=1, max_length=120)
+    ticket_id: Optional[StrictStr] = Field(default="", max_length=64)
+    duration_minutes: int = Field(default=60, ge=1, le=10080)
 
 
 _EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[^@\s\x00-\x1f]+$")
@@ -900,6 +913,7 @@ async def overview_page(
             "can_view_intelligence": can_view_intelligence,
             "scheduler": get_scheduler_status(),
             "config": active_cfg,
+            "active_maintenance": get_active_maintenance_window(db_path=db_path),
             **_auth_context(request),
         },
     )
@@ -1243,6 +1257,177 @@ async def api_scan_all(
         actor=str(current_user["email"]), storage=storage, db_path=db_path
     )
     return JSONResponse(status_code=200, content=summary)
+
+
+_TEXT_DIFF_EXTENSIONS = frozenset(
+    {".yaml", ".yml", ".json", ".env", ".ini", ".conf", ".py", ".txt", ".md"}
+)
+
+
+@app.get("/api/objects/{object_key:path}/diff")
+async def api_object_diff(
+    object_key: str,
+    request: Request,
+    _user: Dict[str, Any] = Depends(
+        require_roles("ADMIN", "ANALYST", "AUDITOR", "READ_ONLY")
+    ),
+) -> JSONResponse:
+    """Return structured unified diff between the latest vault snapshot and live text file."""
+    db_path = _db_path_for(request)
+    storage = _storage_for(request)
+    clean_key = _validate_api_object_key(object_key.lstrip("/"))
+
+    ext = Path(clean_key).suffix.lower()
+    name_lower = Path(clean_key).name.lower()
+    if ext not in _TEXT_DIFF_EXTENSIONS and name_lower != ".env":
+        raise HTTPException(
+            status_code=400,
+            detail="Diff is only supported for UTF-8 text/config files (.yaml, .yml, .json, .env, .ini, .conf, .py, .txt, .md).",
+        )
+
+    versions = get_object_versions(clean_key, db_path=db_path)
+    if not versions:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No previous vault snapshot found for '{clean_key}'.",
+        )
+    latest_ver = versions[0]
+    try:
+        vault_bytes = storage.load_vault_snapshot(latest_ver["vault_path"])
+        live_bytes = storage.download_object(clean_key)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Snapshot or live file missing for '{clean_key}'.",
+        ) from exc
+
+    try:
+        vault_text = vault_bytes.decode("utf-8")
+        live_text = live_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Binary or non-UTF-8 file cannot be diffed.",
+        ) from exc
+
+    raw_diff = list(
+        difflib.unified_diff(
+            vault_text.splitlines(),
+            live_text.splitlines(),
+            fromfile=f"vault/v{latest_ver['version_number']}",
+            tofile=f"live/{clean_key}",
+            lineterm="",
+        )
+    )
+    structured_lines: List[Dict[str, str]] = []
+    added_count = 0
+    removed_count = 0
+    for line in raw_diff:
+        if line.startswith("---") or line.startswith("+++"):
+            continue
+        if line.startswith("@@"):
+            structured_lines.append({"type": "hunk", "text": line})
+        elif line.startswith("+"):
+            added_count += 1
+            structured_lines.append({"type": "added", "text": line[1:]})
+        elif line.startswith("-"):
+            removed_count += 1
+            structured_lines.append({"type": "removed", "text": line[1:]})
+        else:
+            structured_lines.append({"type": "context", "text": line[1:] if line.startswith(" ") else line})
+
+    ver_num = int(latest_ver["version_number"])
+    summary = (
+        f"+{added_count} / -{removed_count} lines changed vs v{ver_num}"
+        if (added_count or removed_count)
+        else f"No content differences vs v{ver_num}"
+    )
+    return JSONResponse(
+        status_code=200,
+        content={
+            "object_key": clean_key,
+            "version_number": ver_num,
+            "added_count": added_count,
+            "removed_count": removed_count,
+            "summary": summary,
+            "lines": structured_lines,
+        },
+    )
+
+
+@app.get("/api/maintenance")
+async def api_list_maintenance(
+    request: Request,
+    _user: Dict[str, Any] = Depends(
+        require_roles("ADMIN", "ANALYST", "AUDITOR", "READ_ONLY")
+    ),
+) -> JSONResponse:
+    """Return active and recent maintenance windows."""
+    db_path = _db_path_for(request)
+    return JSONResponse(
+        status_code=200,
+        content={
+            "active_window": get_active_maintenance_window(db_path=db_path),
+            "windows": list_maintenance_windows(limit=25, db_path=db_path),
+        },
+    )
+
+
+@app.post("/api/maintenance")
+async def api_create_maintenance(
+    payload: MaintenanceCreateRequest,
+    request: Request,
+    admin_user: Dict[str, Any] = Depends(require_roles("ADMIN")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
+    """Create and activate a maintenance window (ADMIN only)."""
+    db_path = _db_path_for(request)
+    now_dt = datetime.now(timezone.utc)
+    end_dt = now_dt + timedelta(minutes=int(payload.duration_minutes))
+    win_id = f"MNT-{uuid4().hex[:10].upper()}"
+    saved = insert_maintenance_window(
+        {
+            "id": win_id,
+            "label": payload.label.strip(),
+            "ticket_id": (payload.ticket_id or "").strip(),
+            "start_at": now_dt.isoformat(),
+            "end_at": end_dt.isoformat(),
+            "created_by": str(admin_user["email"]),
+            "created_at": now_dt.isoformat(),
+            "active": True,
+        },
+        db_path=db_path,
+    )
+    record_audit_event(
+        event_type="MAINTENANCE_WINDOW_STARTED",
+        actor=str(admin_user["email"]),
+        object_key=win_id,
+        details={"label": saved["label"], "ticket_id": saved["ticket_id"], "end_at": saved["end_at"]},
+        db_path=db_path,
+    )
+    return JSONResponse(status_code=201, content={"window": saved})
+
+
+@app.post("/api/maintenance/{window_id}/close")
+async def api_close_maintenance(
+    window_id: str,
+    request: Request,
+    admin_user: Dict[str, Any] = Depends(require_roles("ADMIN")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
+    """Close an active maintenance window early (ADMIN only)."""
+    db_path = _db_path_for(request)
+    updated = close_maintenance_window(window_id.strip(), db_path=db_path)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Maintenance window not found.")
+    record_audit_event(
+        event_type="MAINTENANCE_WINDOW_CLOSED",
+        actor=str(admin_user["email"]),
+        object_key=updated["id"],
+        details={"label": updated["label"], "ticket_id": updated["ticket_id"]},
+        db_path=db_path,
+    )
+    return JSONResponse(status_code=200, content={"window": updated})
 
 
 @app.post("/api/objects/{object_key:path}/simulate-tamper")

@@ -154,6 +154,17 @@ CREATE TABLE IF NOT EXISTS sessions (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS maintenance_windows (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    ticket_id TEXT NOT NULL DEFAULT '',
+    start_at TEXT NOT NULL,
+    end_at TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+);
+
 CREATE INDEX IF NOT EXISTS idx_object_versions_key
     ON object_versions(object_key, version_number DESC);
 CREATE INDEX IF NOT EXISTS idx_malware_scans_key
@@ -174,6 +185,8 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user_id
     ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires
     ON sessions(expires_at_utc);
+CREATE INDEX IF NOT EXISTS idx_maintenance_active
+    ON maintenance_windows(active, start_at, end_at);
 
 CREATE TRIGGER IF NOT EXISTS prevent_audit_logs_update
 BEFORE UPDATE ON audit_logs
@@ -1014,3 +1027,90 @@ def delete_expired_sessions(
     cutoff = now_iso or _utc_now_iso()
     with get_db(db_path) as conn:
         conn.execute("DELETE FROM sessions WHERE expires_at_utc <= ?", (cutoff,))
+
+
+def insert_maintenance_window(
+    record: Dict[str, Any],
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Create a new maintenance window record."""
+    created_at = record.get("created_at") or _utc_now_iso()
+    with get_db(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO maintenance_windows (
+                id, label, ticket_id, start_at, end_at, created_by, created_at, active
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record["id"],
+                record["label"],
+                record.get("ticket_id", ""),
+                record["start_at"],
+                record["end_at"],
+                record["created_by"],
+                created_at,
+                1 if record.get("active", True) else 0,
+            ),
+        )
+        row = conn.execute(
+            "SELECT * FROM maintenance_windows WHERE id = ?",
+            (record["id"],),
+        ).fetchone()
+    return dict(row) if row is not None else {}
+
+
+def list_maintenance_windows(
+    limit: int = 50,
+    db_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """List recent maintenance windows ordered newest first."""
+    with get_db(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM maintenance_windows ORDER BY created_at DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_active_maintenance_window(
+    now_iso: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Return the currently active maintenance window, if any."""
+    now_val = now_iso or _utc_now_iso()
+    with get_db(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT * FROM maintenance_windows
+            WHERE active = 1 AND start_at <= ? AND end_at >= ?
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            (now_val, now_val),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def close_maintenance_window(
+    window_id: str,
+    now_iso: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Close an active maintenance window early."""
+    closed_at = now_iso or _utc_now_iso()
+    with get_db(db_path) as conn:
+        conn.execute(
+            """
+            UPDATE maintenance_windows
+            SET active = 0,
+                end_at = CASE WHEN end_at > ? THEN ? ELSE end_at END
+            WHERE id = ?
+            """,
+            (closed_at, closed_at, window_id),
+        )
+        row = conn.execute(
+            "SELECT * FROM maintenance_windows WHERE id = ?",
+            (window_id,),
+        ).fetchone()
+    return dict(row) if row is not None else None
