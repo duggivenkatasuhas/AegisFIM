@@ -3,6 +3,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="csrf-token" content="{{ csrf_token or '' }}">
   <script src="/static/js/auth.js"></script>
+  <link rel="stylesheet" href="/static/css/theme.css">
+  <script src="/static/js/ui_polish.js" defer></script>
   <title>AegisFIM — Version Vault &amp; Rollback</title>
   <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
   <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
@@ -415,7 +417,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     })();
   </script>
 
-  <div id="vault-diff-modal" hidden class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-lg">
+  <div id="vault-diff-modal" hidden class="aegis-modal fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-lg">
     <div class="bg-surface border border-border rounded-card w-full max-w-3xl max-h-[80vh] flex flex-col p-2xl gap-md">
       <div class="flex items-center justify-between gap-sm border-b border-border pb-md">
         <div>

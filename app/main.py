@@ -692,9 +692,18 @@ def _enrich_audit(entry: Dict[str, Any]) -> Dict[str, Any]:
     ev_type = str(entry["event_type"]).upper()
     if "ROLLBACK" in ev_type:
         category = "rollback"
-    elif "TAMPER" in ev_type or "QUARANTINE" in ev_type or "INFECTED" in ev_type or "MISSING" in ev_type:
+    elif (
+        "TAMPER" in ev_type
+        or "QUARANTINE" in ev_type
+        or "INFECTED" in ev_type
+        or "MISSING" in ev_type
+        or "FAILED" in ev_type
+        or "TRIPPED" in ev_type
+        or "BLOCKED" in ev_type
+        or "CRITICAL" in ev_type
+    ):
         category = "tamper"
-    elif "DRIFT" in ev_type:
+    elif "DRIFT" in ev_type or "BURST" in ev_type:
         category = "drift"
     else:
         category = "baseline"

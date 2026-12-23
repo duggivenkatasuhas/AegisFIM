@@ -1,0 +1,218 @@
+/* AegisFIM Light-Bento Theme, Focus Accessibility & Motion Polish */
+
+:root {
+  --aegis-mint: #76fb91;
+  --aegis-border: #e5e7eb;
+  --aegis-border-hover: #d4d4d4;
+  --aegis-card-radius: 20px;
+}
+
+/* Consistent 20px-22px card radius and crisp focus-visible rings across all 8 views */
+.rounded-card {
+  border-radius: 20px;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid #000000;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(118, 251, 145, 0.38);
+}
+
+.aegis-logo {
+  position: relative;
+  overflow: hidden;
+  border-radius: 9999px;
+}
+
+.aegis-logo::after {
+  content: "";
+  position: absolute;
+  inset: -40% -60%;
+  background: linear-gradient(
+    115deg,
+    transparent 35%,
+    rgba(255, 255, 255, 0.35) 50%,
+    transparent 65%
+  );
+  transform: translateX(-120%);
+  pointer-events: none;
+}
+
+.mint-pulse {
+  position: relative;
+  display: inline-block;
+  background-color: var(--aegis-mint);
+}
+
+.shimmer {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(
+    90deg,
+    #f3f4f6 0%,
+    #e5e7eb 45%,
+    rgba(118, 251, 145, 0.25) 55%,
+    #f3f4f6 100%
+  );
+  background-size: 200% 100%;
+}
+
+/* Motion & tactile micro-interactions (respects prefers-reduced-motion) */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes aegis-shield-glow {
+    0%,
+    100% {
+      box-shadow: 0 0 0 0 rgba(118, 251, 145, 0.22), 0 0 10px rgba(118, 251, 145, 0.18);
+    }
+    50% {
+      box-shadow: 0 0 0 4px rgba(118, 251, 145, 0.16), 0 0 18px rgba(118, 251, 145, 0.42);
+    }
+  }
+
+  @keyframes aegis-bento-in {
+    from {
+      opacity: 0;
+      transform: translateY(14px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes aegis-mint-pulse {
+    0%,
+    100% {
+      transform: scale(1);
+      box-shadow: 0 0 0 0 rgba(118, 251, 145, 0.55);
+    }
+    50% {
+      transform: scale(1.12);
+      box-shadow: 0 0 0 6px rgba(118, 251, 145, 0);
+    }
+  }
+
+  @keyframes aegis-shimmer-sweep {
+    0% {
+      background-position: 200% 0;
+    }
+    100% {
+      background-position: -200% 0;
+    }
+  }
+
+  @keyframes aegis-modal-pop {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .aegis-logo {
+    animation: aegis-shield-glow 4s ease-in-out infinite;
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease;
+  }
+
+  a:hover .aegis-logo,
+  .aegis-logo:hover {
+    transform: scale(1.06) rotate(-4deg);
+  }
+
+  a:hover .aegis-logo::after,
+  .aegis-logo:hover::after {
+    transform: translateX(120%);
+    transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .bento-enter {
+    animation: aegis-bento-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .bento-delay-1 {
+    animation-delay: 40ms;
+  }
+  .bento-delay-2 {
+    animation-delay: 90ms;
+  }
+  .bento-delay-3 {
+    animation-delay: 140ms;
+  }
+  .bento-delay-4 {
+    animation-delay: 190ms;
+  }
+
+  .card-hover {
+    transition:
+      transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 200ms ease,
+      border-color 200ms ease;
+  }
+
+  .card-hover:hover {
+    transform: translateY(-2px);
+    border-color: var(--aegis-border-hover);
+    box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.14);
+  }
+
+  .pill-hover {
+    transition:
+      transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 140ms ease,
+      border-color 140ms ease,
+      background-color 140ms ease;
+  }
+
+  .pill-hover:hover {
+    transform: translateY(-2px);
+    border-color: var(--aegis-border-hover);
+    box-shadow: 0 6px 14px -8px rgba(0, 0, 0, 0.18);
+  }
+
+  .pill-hover:active,
+  button:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  tbody tr.object-row,
+  tbody tr.ledger-row,
+  tbody tr.table-mint-row {
+    transition: box-shadow 160ms ease, background-color 160ms ease;
+  }
+
+  tbody tr.object-row:hover,
+  tbody tr.ledger-row:hover,
+  tbody tr.table-mint-row:hover {
+    box-shadow: inset 3px 0 0 var(--aegis-mint);
+  }
+
+  .mint-pulse {
+    animation: aegis-mint-pulse 2.4s ease-in-out infinite;
+  }
+
+  svg circle,
+  svg path,
+  .progress-bar-fill {
+    transition:
+      stroke-dashoffset 550ms cubic-bezier(0.22, 1, 0.36, 1),
+      width 550ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .aegis-modal:not([hidden]) > div,
+  .aegis-drawer:not([hidden]) > aside {
+    animation: aegis-modal-pop 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .shimmer {
+    animation: aegis-shimmer-sweep 1.4s linear infinite;
+  }
+}

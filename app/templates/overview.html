@@ -3,6 +3,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="csrf-token" content="{{ csrf_token or '' }}">
   <script src="/static/js/auth.js"></script>
+  <link rel="stylesheet" href="/static/css/theme.css">
+  <script src="/static/js/ui_polish.js" defer></script>
   <title>AegisFIM — Overview Panel</title>
   <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
   <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
@@ -164,14 +166,14 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       <!-- Top Bento Metric Row (4 equal rounded cards) -->
       <section aria-label="Integrity telemetry summary" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-lg items-stretch">
         <!-- Card 1: Integrity Score -->
-        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg h-full">
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bento-enter bento-delay-1 card-hover bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg h-full">
           <header class="flex items-center gap-sm">
             <span class="material-symbols-outlined text-[18px] text-on-surface-muted" aria-hidden="true">verified_user</span>
             <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Integrity Score</h2>
           </header>
 
           <div class="flex flex-col gap-md">
-            <p class="font-display text-display-lg tabular-nums text-on-surface" data-design-text-token="display-lg">{{ metrics.integrity_score }}%</p>
+            <p data-countup class="font-display text-display-lg tabular-nums text-on-surface" data-design-text-token="display-lg">{{ metrics.integrity_score }}%</p>
 
             <div class="flex flex-col gap-sm">
               <div class="flex items-center justify-between gap-sm">
@@ -180,7 +182,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               </div>
               <!-- Segmented black-and-mint progress bar -->
               <div class="h-6 w-full rounded-sm bg-canvas border border-border p-xs flex items-center gap-xs" role="img" aria-label="{{ metrics.integrity_score }}% verified objects">
-                <div class="h-full rounded-sm bg-primary" style="width: {{ metrics.verified_pct }}%"></div>
+                <div class="progress-bar-fill h-full rounded-sm bg-primary" style="width: {{ metrics.verified_pct }}%"></div>
                 <div class="h-full flex-1 rounded-sm bg-mint"></div>
               </div>
             </div>
@@ -188,7 +190,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         </article>
 
         <!-- Card 2: Total Monitored -->
-        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg h-full">
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bento-enter bento-delay-2 card-hover bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg h-full">
           <header class="flex items-center gap-sm">
             <span class="material-symbols-outlined text-[18px] text-on-surface-muted" aria-hidden="true">cloud_sync</span>
             <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Total Monitored</h2>
@@ -197,11 +199,11 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           <div class="flex flex-col gap-sm">
             <div class="flex items-center justify-between gap-sm">
               <div class="flex flex-col">
-                <span class="font-title text-title-md tabular-nums text-on-surface" data-design-text-token="title-md">{{ metrics.total }}</span>
+                <span data-countup class="font-title text-title-md tabular-nums text-on-surface" data-design-text-token="title-md">{{ metrics.total }}</span>
                 <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Baselines</span>
               </div>
               <div class="flex flex-col text-right">
-                <span class="font-title text-title-md tabular-nums text-on-surface" data-design-text-token="title-md">{{ metrics.quarantined }}</span>
+                <span data-countup class="font-title text-title-md tabular-nums text-on-surface" data-design-text-token="title-md">{{ metrics.quarantined }}</span>
                 <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Quarantined Threats</span>
               </div>
             </div>
@@ -219,14 +221,14 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         </article>
 
         <!-- Card 3: Tamper & Drift Alerts -->
-        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg h-full">
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bento-enter bento-delay-3 card-hover bg-surface border border-border rounded-card p-2xl flex flex-col justify-between gap-lg h-full">
           <header class="flex items-center gap-sm">
             <span class="material-symbols-outlined text-[18px] text-tamper-red" aria-hidden="true">gpp_maybe</span>
             <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Tamper &amp; Drift Alerts</h2>
           </header>
 
           <div class="flex flex-col gap-md">
-            <p class="font-display text-display-lg tabular-nums text-on-surface" data-design-text-token="display-lg">{{ metrics.alerts }} Alerts</p>
+            <p data-countup class="font-display text-display-lg tabular-nums text-on-surface" data-design-text-token="display-lg">{{ metrics.alerts }} Alerts</p>
 
             <div class="flex flex-col gap-sm">
               <div class="h-6 w-full rounded-sm bg-canvas border border-border p-xs flex items-center gap-xs" role="img" aria-label="{{ metrics.tampered }} tampered, {{ metrics.drift }} drift, {{ metrics.missing }} missing">
@@ -241,7 +243,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         </article>
 
         <!-- Card 4: Featured Mint Card -->
-        <article data-component-id="card-mint" data-component-type="card" data-component-variant="filled" class="bg-gradient-to-br from-mint to-mint-soft border border-border rounded-card p-2xl flex flex-col justify-between gap-lg h-full text-on-mint">
+        <article data-component-id="card-mint" data-component-type="card" data-component-variant="filled" class="bento-enter bento-delay-4 card-hover bg-gradient-to-br from-mint to-mint-soft border border-border rounded-card p-2xl flex flex-col justify-between gap-lg h-full text-on-mint">
           <header class="flex items-center justify-between gap-sm">
             <div class="flex items-center gap-sm">
               <span class="material-symbols-outlined text-[18px]" aria-hidden="true">bolt</span>
@@ -785,7 +787,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
   </script>
 
   <!-- Semantic Config Diff Modal -->
-  <div id="semantic-diff-modal" hidden class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-lg">
+  <div id="semantic-diff-modal" hidden class="aegis-modal fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-lg">
     <div class="bg-surface border border-border rounded-card w-full max-w-3xl max-h-[80vh] flex flex-col p-2xl gap-md">
       <div class="flex items-center justify-between gap-sm border-b border-border pb-md">
         <div>
@@ -806,7 +808,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
   </div>
 
   <!-- Maintenance Window Modal -->
-  <div id="maintenance-modal" hidden class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-lg">
+  <div id="maintenance-modal" hidden class="aegis-modal fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-lg">
     <div class="bg-surface border border-border rounded-card w-full max-w-md flex flex-col p-2xl gap-md">
       <div class="flex items-center justify-between border-b border-border pb-sm">
         <h3 class="font-headline text-headline-md text-on-surface">Maintenance Window</h3>
@@ -834,13 +836,13 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     id="floating-ai-btn"
     type="button"
     aria-label="Open Ask Aegis AI Assistant"
-    class="fixed bottom-6 right-6 z-40 inline-flex items-center gap-sm px-xl py-md rounded-full bg-primary text-on-primary shadow-lg hover:opacity-95 transition-opacity font-label text-label-lg"
+    class="pill-hover fixed bottom-6 right-6 z-40 inline-flex items-center gap-sm px-xl py-md rounded-full bg-primary text-on-primary shadow-lg hover:opacity-95 transition-opacity font-label text-label-lg"
   >
-    <span class="w-2.5 h-2.5 rounded-full bg-mint animate-pulse" aria-hidden="true"></span>
+    <span class="mint-pulse w-2.5 h-2.5 rounded-full bg-mint" aria-hidden="true"></span>
     <span>Ask Aegis AI</span>
   </button>
 
-  <div id="floating-ai-drawer" hidden class="fixed inset-0 z-50 bg-black/40 flex justify-end">
+  <div id="floating-ai-drawer" hidden class="aegis-drawer fixed inset-0 z-50 bg-black/40 flex justify-end">
     <aside class="w-full max-w-md bg-surface border-l border-border h-full flex flex-col p-xl gap-md shadow-2xl">
       <header class="flex items-center justify-between gap-sm border-b border-border pb-md">
         <div class="flex items-center gap-sm">
@@ -916,6 +918,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         p.textContent = text;
         msgList.appendChild(p);
         msgList.scrollTop = msgList.scrollHeight;
+        return p;
       }
 
       async function sendAiQuestion(questionText) {
@@ -923,6 +926,8 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         if (!q) return;
         appendBubble(q, true);
         if (aiInput) aiInput.value = '';
+        const pendingEl = appendBubble('Thinking...', false);
+        if (pendingEl) pendingEl.classList.add('shimmer');
         const objKey = aiObjSelect ? aiObjSelect.value : '';
         try {
           const resp = await fetch('/api/incidents/ask', {
@@ -931,9 +936,15 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             body: JSON.stringify({ object_key: objKey, question: q, event_type: 'INCIDENT_QA' }),
           });
           const data = await resp.json().catch(() => ({}));
-          appendBubble(resp.ok ? `[${data.mode}] ${data.answer}` : (data.detail || 'AI query failed.'), false);
+          if (pendingEl) {
+            pendingEl.classList.remove('shimmer');
+            pendingEl.textContent = resp.ok ? `[${data.mode}] ${data.answer}` : (data.detail || 'AI query failed.');
+          }
         } catch (_err) {
-          appendBubble('Network error contacting Aegis AI.', false);
+          if (pendingEl) {
+            pendingEl.classList.remove('shimmer');
+            pendingEl.textContent = 'Network error contacting Aegis AI.';
+          }
         }
       }
 

@@ -3,6 +3,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="csrf-token" content="{{ csrf_token or '' }}">
   <script src="/static/js/auth.js"></script>
+  <link rel="stylesheet" href="/static/css/theme.css">
+  <script src="/static/js/ui_polish.js" defer></script>
   <title>AegisFIM — Tamper-Evident Audit Log</title>
   <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
   <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
@@ -124,12 +126,12 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       </section>
 
       <!-- 1. Top Chain Integrity Banner (mint green #76FB91 highlight card) -->
-      <section id="chain-banner" aria-label="Cryptographic log chain integrity" data-component-id="card-mint" data-component-type="card" data-component-variant="filled" class="{% if chain_status.is_valid %}bg-gradient-to-r from-mint to-mint-soft text-on-mint{% else %}bg-tamper-tint border-tamper-red text-on-tamper-tint{% endif %} border border-border rounded-card p-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-lg">
-        <div class="flex items-start sm:items-center gap-md">
+      <section id="chain-banner" aria-label="Cryptographic log chain integrity" data-component-id="card-mint" data-component-type="card" data-component-variant="filled" class="bento-enter card-hover {% if chain_status.is_valid %}bg-gradient-to-r from-mint to-mint-soft text-on-mint{% else %}bg-tamper-tint border-tamper-red text-on-tamper-tint{% endif %} border border-border rounded-card p-2xl flex flex-col gap-lg w-full">
+        <div class="flex items-start sm:items-center gap-md w-full">
           <span class="inline-flex items-center justify-center w-11 h-11 rounded-full bg-surface text-on-surface shrink-0" aria-hidden="true">
             <span id="chain-icon" class="material-symbols-outlined text-[22px]">{% if chain_status.is_valid %}verified{% else %}gpp_bad{% endif %}</span>
           </span>
-          <div class="flex flex-col gap-xs">
+          <div class="flex flex-col gap-xs min-w-0 flex-1">
             <h2 id="chain-status-heading" class="font-headline text-headline-md" data-design-text-token="headline-md">
               {% if chain_status.is_valid %}
               Cryptographic Log Chain Verified ({{ chain_status.status }}) — {{ chain_status.total_entries }} consecutive audit entries validated
@@ -137,34 +139,34 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               Audit Chain Tampering Detected ({{ chain_status.status }}) — Broken entries: {{ chain_status.broken_event_ids|join(', ') }}
               {% endif %}
             </h2>
-            <p id="chain-status-sub" class="font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">
+            <p id="chain-status-sub" class="font-mono text-mono-sm tabular-nums break-all" data-design-text-token="mono-sm">
               Head Signature: {{ head_sig }} • HMAC-SHA256 Chained Ledger
             </p>
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-sm shrink-0">
-          <button id="verify-chain-btn" type="button" class="inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-surface text-on-surface border border-border-strong hover:bg-surface-subtle transition-colors duration-state-change">
+        <div class="flex flex-wrap items-center gap-sm pt-sm border-t border-black/10">
+          <button id="verify-chain-btn" type="button" class="pill-hover inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-surface text-on-surface border border-border-strong hover:bg-surface-subtle transition-colors duration-state-change">
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">verified_user</span>
             <span id="verify-chain-label" class="font-label text-label-lg" data-design-text-token="label-lg">Verify HMAC Chain Integrity</span>
           </button>
 
-          <a id="export-audit-btn" href="/api/audit/export" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-primary text-on-primary hover:opacity-90 transition-opacity duration-state-change">
+          <a id="export-audit-btn" href="/api/audit/export" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="pill-hover inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-primary text-on-primary hover:opacity-90 transition-opacity duration-state-change">
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">ios_share</span>
             <span id="export-audit-label" class="font-label text-label-lg" data-design-text-token="label-lg">Export Signed Audit Report</span>
           </a>
 
-          <a id="export-forensic-btn" href="/api/audit/forensic-report" download="aegisfim-forensic-report.json" class="inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-surface text-on-surface border border-border-strong hover:bg-surface-subtle transition-colors duration-state-change">
+          <a id="export-forensic-btn" href="/api/audit/forensic-report" download="aegisfim-forensic-report.json" class="pill-hover inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-surface text-on-surface border border-border-strong hover:bg-surface-subtle transition-colors duration-state-change">
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">description</span>
             <span class="font-label text-label-lg" data-design-text-token="label-lg">Export Forensic Report</span>
           </a>
 
-          <a id="export-csv-btn" href="/api/reports/export/csv" download="aegisfim-compliance-report.csv" class="inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-surface text-on-surface border border-border-strong hover:bg-surface-subtle transition-colors duration-state-change">
+          <a id="export-csv-btn" href="/api/reports/export/csv" download="aegisfim-compliance-report.csv" class="pill-hover inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-surface text-on-surface border border-border-strong hover:bg-surface-subtle transition-colors duration-state-change">
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">table_view</span>
             <span class="font-label text-label-lg" data-design-text-token="label-lg">Export CSV</span>
           </a>
 
-          <a id="export-pdf-btn" href="/api/reports/export/pdf" download="aegisfim-compliance-report.pdf" class="inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-surface text-on-surface border border-border-strong hover:bg-surface-subtle transition-colors duration-state-change">
+          <a id="export-pdf-btn" href="/api/reports/export/pdf" download="aegisfim-compliance-report.pdf" class="pill-hover inline-flex items-center justify-center gap-sm px-xl py-md rounded-full bg-surface text-on-surface border border-border-strong hover:bg-surface-subtle transition-colors duration-state-change">
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">picture_as_pdf</span>
             <span class="font-label text-label-lg" data-design-text-token="label-lg">Export PDF</span>
           </a>
@@ -172,7 +174,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       </section>
 
       <!-- 2. Filter & Search Toolbar + 3. High-Density Immutable Audit Ledger Table -->
-      <section data-component-id="card-audit-ledger" data-component-type="card" data-component-variant="elevated" class="bg-surface border border-border rounded-card p-2xl flex flex-col gap-lg">
+      <section data-component-id="card-audit-ledger" data-component-type="card" data-component-variant="elevated" class="bento-enter bento-delay-1 bg-surface border border-border rounded-card p-2xl flex flex-col gap-lg">
         <!-- Filter & Search Toolbar -->
         <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-md pb-md border-b border-border">
           <label class="relative flex items-center w-full xl:w-96">
@@ -233,14 +235,19 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
                   <div class="font-mono text-mono-sm text-on-surface-muted tabular-nums" data-design-text-token="mono-sm">{{ ev.timestamp_display }}</div>
                 </td>
                 <td class="py-md px-xs whitespace-nowrap">
-                  {% if ev.filter_category == 'tamper' %}
-                  <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-surface text-on-tamper-tint border border-tamper-red">
+                  {% if ev.filter_category == 'tamper' or 'FAILED' in ev.event_type or 'TRIPPED' in ev.event_type or 'BLOCKED' in ev.event_type or 'CRITICAL' in ev.event_type %}
+                  <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-tamper-tint text-on-tamper-tint border border-tamper-red">
                     <span class="w-2 h-2 rounded-full bg-tamper-red" aria-hidden="true"></span>
                     <span class="font-label text-label-sm" data-design-text-token="label-sm">{{ ev.event_type }}</span>
                   </span>
-                  {% elif ev.filter_category == 'drift' %}
-                  <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-drift-tint text-on-drift-tint">
+                  {% elif ev.filter_category == 'drift' or 'BURST' in ev.event_type %}
+                  <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-drift-tint text-on-drift-tint border border-amber-300">
                     <span class="w-2 h-2 rounded-full bg-drift-amber" aria-hidden="true"></span>
+                    <span class="font-label text-label-sm" data-design-text-token="label-sm">{{ ev.event_type }}</span>
+                  </span>
+                  {% elif 'MAINTENANCE' in ev.event_type %}
+                  <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-slate-100 text-slate-700 border border-slate-300">
+                    <span class="w-2 h-2 rounded-full bg-blue-500" aria-hidden="true"></span>
                     <span class="font-label text-label-sm" data-design-text-token="label-sm">{{ ev.event_type }}</span>
                   </span>
                   {% elif ev.filter_category == 'rollback' %}
