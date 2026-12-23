@@ -829,6 +829,142 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
   </div>
 
 
+  <!-- Floating Ask Aegis AI Pill & Slide-Over Chat Drawer -->
+  <button
+    id="floating-ai-btn"
+    type="button"
+    aria-label="Open Ask Aegis AI Assistant"
+    class="fixed bottom-6 right-6 z-40 inline-flex items-center gap-sm px-xl py-md rounded-full bg-primary text-on-primary shadow-lg hover:opacity-95 transition-opacity font-label text-label-lg"
+  >
+    <span class="w-2.5 h-2.5 rounded-full bg-mint animate-pulse" aria-hidden="true"></span>
+    <span>Ask Aegis AI</span>
+  </button>
+
+  <div id="floating-ai-drawer" hidden class="fixed inset-0 z-50 bg-black/40 flex justify-end">
+    <aside class="w-full max-w-md bg-surface border-l border-border h-full flex flex-col p-xl gap-md shadow-2xl">
+      <header class="flex items-center justify-between gap-sm border-b border-border pb-md">
+        <div class="flex items-center gap-sm">
+          <span class="w-2.5 h-2.5 rounded-full bg-mint" aria-hidden="true"></span>
+          <h3 class="font-headline text-headline-md text-on-surface">Aegis AI Assistant</h3>
+          <span id="floating-ai-mode-badge" class="px-sm py-0.5 rounded-full font-label text-[10px] {% if ai_status and ai_status.enabled %}bg-emerald-50 text-emerald-700 border border-emerald-200{% else %}bg-slate-100 text-slate-700 border border-slate-300{% endif %}">
+            {% if ai_status and ai_status.enabled %}Gemini Live{% else %}Offline Mode{% endif %}
+          </span>
+        </div>
+        <button id="close-floating-ai-btn" type="button" class="px-md py-xs rounded-full bg-canvas border border-border font-label text-label-sm">Close</button>
+      </header>
+
+      <label class="flex flex-col gap-xs">
+        <span class="font-label text-label-sm uppercase text-on-surface-muted">Target Object (Optional)</span>
+        <select id="floating-ai-object" class="px-md py-xs rounded-lg bg-canvas border border-border font-mono text-mono-sm text-on-surface">
+          <option value="">All / General Incident</option>
+          {% for obj in objects %}
+          <option value="{{ obj.object_key }}">{{ obj.object_key }} ({{ obj.status }})</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <div class="flex flex-wrap gap-xs">
+        <button type="button" class="ai-chip-btn px-md py-xs rounded-full bg-canvas border border-border hover:bg-surface-subtle font-label text-label-sm text-on-surface">Why is this diff risky?</button>
+        <button type="button" class="ai-chip-btn px-md py-xs rounded-full bg-canvas border border-border hover:bg-surface-subtle font-label text-label-sm text-on-surface">Could this be ransomware?</button>
+        <button type="button" class="ai-chip-btn px-md py-xs rounded-full bg-canvas border border-border hover:bg-surface-subtle font-label text-label-sm text-on-surface">How do I roll this back?</button>
+      </div>
+
+      <div id="floating-ai-messages" class="flex-1 overflow-y-auto flex flex-col gap-sm p-sm rounded-lg bg-canvas border border-border">
+        <p class="font-body text-body-sm text-on-surface-muted">Ask a read-only question about any monitored file, risk score, diff, or rollback procedure.</p>
+      </div>
+
+      <form id="floating-ai-form" class="flex items-center gap-xs pt-xs border-t border-border">
+        <input id="floating-ai-input" type="text" required placeholder="Ask Aegis AI..." class="flex-1 px-md py-sm rounded-full bg-canvas border border-border font-body text-body-sm">
+        <button id="floating-ai-send" type="submit" class="px-lg py-sm rounded-full bg-primary text-on-primary font-label text-label-md shrink-0">Send</button>
+      </form>
+    </aside>
+  </div>
+
+  <script>
+    (function () {
+      const openAiBtn = document.getElementById('floating-ai-btn');
+      const aiDrawer = document.getElementById('floating-ai-drawer');
+      const closeAiBtn = document.getElementById('close-floating-ai-btn');
+      const modeBadge = document.getElementById('floating-ai-mode-badge');
+      const msgList = document.getElementById('floating-ai-messages');
+      const aiForm = document.getElementById('floating-ai-form');
+      const aiInput = document.getElementById('floating-ai-input');
+      const aiObjSelect = document.getElementById('floating-ai-object');
+
+      async function refreshAiStatus() {
+        if (!modeBadge) return;
+        try {
+          const resp = await fetch('/api/ai/status');
+          if (!resp.ok) return;
+          const st = await resp.json();
+          if (st.enabled) {
+            modeBadge.textContent = 'Gemini Live';
+            modeBadge.className = 'px-sm py-0.5 rounded-full font-label text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200';
+          } else {
+            modeBadge.textContent = 'Offline Mode';
+            modeBadge.className = 'px-sm py-0.5 rounded-full font-label text-[10px] bg-slate-100 text-slate-700 border border-slate-300';
+          }
+        } catch (_err) {}
+      }
+
+      function appendBubble(text, isUser) {
+        if (!msgList) return;
+        const p = document.createElement('p');
+        p.className = isUser
+          ? 'self-end max-w-[85%] px-md py-xs rounded-lg bg-primary text-on-primary font-body text-body-sm'
+          : 'self-start max-w-[90%] px-md py-xs rounded-lg bg-surface border border-border font-body text-body-sm text-on-surface';
+        p.textContent = text;
+        msgList.appendChild(p);
+        msgList.scrollTop = msgList.scrollHeight;
+      }
+
+      async function sendAiQuestion(questionText) {
+        const q = (questionText || '').trim();
+        if (!q) return;
+        appendBubble(q, true);
+        if (aiInput) aiInput.value = '';
+        const objKey = aiObjSelect ? aiObjSelect.value : '';
+        try {
+          const resp = await fetch('/api/incidents/ask', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ object_key: objKey, question: q, event_type: 'INCIDENT_QA' }),
+          });
+          const data = await resp.json().catch(() => ({}));
+          appendBubble(resp.ok ? `[${data.mode}] ${data.answer}` : (data.detail || 'AI query failed.'), false);
+        } catch (_err) {
+          appendBubble('Network error contacting Aegis AI.', false);
+        }
+      }
+
+      if (openAiBtn && aiDrawer) {
+        openAiBtn.addEventListener('click', () => {
+          aiDrawer.hidden = false;
+          refreshAiStatus();
+          if (aiInput) aiInput.focus();
+        });
+      }
+      if (closeAiBtn && aiDrawer) {
+        closeAiBtn.addEventListener('click', () => { aiDrawer.hidden = true; });
+        aiDrawer.addEventListener('click', (ev) => {
+          if (ev.target === aiDrawer) aiDrawer.hidden = true;
+        });
+        document.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Escape' && !aiDrawer.hidden) aiDrawer.hidden = true;
+        });
+      }
+      document.querySelectorAll('.ai-chip-btn').forEach((chip) => {
+        chip.addEventListener('click', () => sendAiQuestion(chip.textContent));
+      });
+      if (aiForm) {
+        aiForm.addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          sendAiQuestion(aiInput ? aiInput.value : '');
+        });
+      }
+    })();
+  </script>
+
   {% include "partials/notification_drawer.html" %}
   <script src="/static/js/notifications.js" defer></script>
 </body></html>
