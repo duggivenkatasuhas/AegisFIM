@@ -474,8 +474,113 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           }
         });
       }
+
+      const createUserForm = document.getElementById('create-user-form');
+      if (createUserForm) {
+        createUserForm.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          const payload = {
+            email: document.getElementById('new-user-email').value.trim(),
+            display_name: document.getElementById('new-user-name').value.trim(),
+            role: document.getElementById('new-user-role').value,
+            password: document.getElementById('new-user-password').value,
+          };
+          const resp = await fetch('/api/users', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (resp.ok) window.location.reload();
+        });
+      }
+
+      document.querySelectorAll('.user-role-select').forEach((sel) => {
+        sel.addEventListener('change', async () => {
+          const uid = sel.getAttribute('data-user-id');
+          if (!uid) return;
+          const resp = await fetch(`/api/users/${encodeURIComponent(uid)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ role: sel.value }),
+          });
+          if (resp.ok) window.location.reload();
+        });
+      });
+
+      document.querySelectorAll('.toggle-user-active-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const uid = btn.getAttribute('data-user-id');
+          const currentlyActive = btn.getAttribute('data-active') === 'true';
+          if (!uid) return;
+          const resp = await fetch(`/api/users/${encodeURIComponent(uid)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ is_active: !currentlyActive }),
+          });
+          if (resp.ok) window.location.reload();
+        });
+      });
     })();
   </script>
+
+  {% if current_user and current_user.role == 'ADMIN' %}
+  <section class="w-full max-w-[1440px] mx-auto px-2xl pb-2xl">
+    <article class="bg-surface border border-border rounded-card p-2xl flex flex-col gap-lg">
+      <header class="flex items-center justify-between border-b border-border pb-md">
+        <div>
+          <h2 class="font-headline text-headline-md text-on-surface">Users &amp; Roles</h2>
+          <p class="font-body text-body-sm text-on-surface-muted">Manage RBAC accounts and active status (ADMIN only)</p>
+        </div>
+      </header>
+
+      <form id="create-user-form" class="grid grid-cols-1 md:grid-cols-5 gap-sm items-end">
+        <input id="new-user-email" type="email" required placeholder="user@aegisfim.local" class="px-md py-sm rounded-lg bg-canvas border border-border font-mono text-mono-sm">
+        <input id="new-user-name" type="text" placeholder="Display name" class="px-md py-sm rounded-lg bg-canvas border border-border font-body text-body-sm">
+        <select id="new-user-role" class="px-md py-sm rounded-lg bg-canvas border border-border font-label text-label-sm">
+          <option value="READ_ONLY">READ_ONLY</option>
+          <option value="AUDITOR">AUDITOR</option>
+          <option value="ANALYST">ANALYST</option>
+          <option value="ADMIN">ADMIN</option>
+        </select>
+        <input id="new-user-password" type="password" required minlength="8" placeholder="Password (min 8 chars)" class="px-md py-sm rounded-lg bg-canvas border border-border font-mono text-mono-sm">
+        <button type="submit" class="px-lg py-sm rounded-full bg-primary text-on-primary font-label text-label-md">Add User</button>
+      </form>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-border text-on-surface-muted font-label text-label-sm uppercase">
+              <th class="py-sm pr-md">Email</th>
+              <th class="py-sm px-md">Name</th>
+              <th class="py-sm px-md">Role</th>
+              <th class="py-sm pl-md text-right">Status</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border">
+            {% for u in users_list %}
+            <tr>
+              <td class="py-sm pr-md font-mono text-mono-sm text-on-surface">{{ u.email }}</td>
+              <td class="py-sm px-md font-body text-body-sm text-on-surface-muted">{{ u.full_name or '—' }}</td>
+              <td class="py-sm px-md">
+                <select data-user-id="{{ u.id }}" class="user-role-select px-sm py-xs rounded-lg bg-canvas border border-border font-label text-label-sm">
+                  {% for r in ['ADMIN', 'ANALYST', 'AUDITOR', 'READ_ONLY'] %}
+                  <option value="{{ r }}" {% if u.role == r %}selected{% endif %}>{{ r }}</option>
+                  {% endfor %}
+                </select>
+              </td>
+              <td class="py-sm pl-md text-right">
+                <button type="button" data-user-id="{{ u.id }}" data-active="{{ 'true' if u.is_active else 'false' }}" class="toggle-user-active-btn px-md py-xs rounded-full font-label text-label-sm {% if u.is_active %}bg-verified-tint text-on-verified-tint{% else %}bg-tamper-tint text-on-tamper-tint{% endif %}">
+                  {% if u.is_active %}Active{% else %}Disabled{% endif %}
+                </button>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </article>
+  </section>
+  {% endif %}
 
 
   {% include "partials/notification_drawer.html" %}

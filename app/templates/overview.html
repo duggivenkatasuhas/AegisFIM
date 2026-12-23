@@ -302,6 +302,12 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <p id="watcher-status-text" class="font-headline text-headline-md leading-snug" data-design-text-token="headline-md">
               Monitoring {{ metrics.total }} objects every {{ config.SCAN_INTERVAL_SECONDS }}s using {{ config.DEFAULT_HASH_ALGORITHM|upper }} streaming ({{ config.STORAGE_BACKEND }})
             </p>
+            <div class="flex items-center justify-between gap-xs pt-xs border-t border-black/10">
+              <span class="font-mono text-mono-sm">Canary Health: {{ canary_summary.armed_count }} Armed / {{ canary_summary.tripped_count }} Tripped</span>
+              {% if current_user and current_user.role == 'ADMIN' %}
+              <button id="deploy-canary-btn" type="button" class="px-sm py-0.5 rounded-full bg-surface text-on-surface font-label text-label-sm hover:opacity-90">+ Canary</button>
+              {% endif %}
+            </div>
           </div>
         </article>
       </section>
@@ -727,6 +733,20 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           const wid = endMaintBtn.getAttribute('data-window-id');
           if (!wid) return;
           const resp = await fetch(`/api/maintenance/${encodeURIComponent(wid)}/close`, { method: 'POST' });
+          if (resp.ok) window.location.reload();
+        });
+      }
+
+      const deployCanaryBtn = document.getElementById('deploy-canary-btn');
+      if (deployCanaryBtn) {
+        deployCanaryBtn.addEventListener('click', async () => {
+          const key = window.prompt('Deploy decoy canary filename:', '_finance_backup.xlsx');
+          if (!key) return;
+          const resp = await fetch('/api/canaries', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ object_key: key.trim() }),
+          });
           if (resp.ok) window.location.reload();
         });
       }

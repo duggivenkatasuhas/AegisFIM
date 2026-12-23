@@ -165,6 +165,17 @@ CREATE TABLE IF NOT EXISTS maintenance_windows (
     active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
 );
 
+CREATE TABLE IF NOT EXISTS canary_files (
+    id TEXT PRIMARY KEY,
+    object_key TEXT NOT NULL UNIQUE,
+    file_path TEXT NOT NULL,
+    sha256_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'ARMED' CHECK (status IN ('ARMED', 'TRIPPED')),
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    tripped_at TEXT NOT NULL DEFAULT ''
+);
+
 CREATE INDEX IF NOT EXISTS idx_object_versions_key
     ON object_versions(object_key, version_number DESC);
 CREATE INDEX IF NOT EXISTS idx_malware_scans_key
@@ -187,6 +198,8 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expires
     ON sessions(expires_at_utc);
 CREATE INDEX IF NOT EXISTS idx_maintenance_active
     ON maintenance_windows(active, start_at, end_at);
+CREATE INDEX IF NOT EXISTS idx_canary_status
+    ON canary_files(status, created_at DESC);
 
 CREATE TRIGGER IF NOT EXISTS prevent_audit_logs_update
 BEFORE UPDATE ON audit_logs
@@ -1114,3 +1127,130 @@ def close_maintenance_window(
             (window_id,),
         ).fetchone()
     return dict(row) if row is not None else None
+
+
+def update_user_role_or_active(
+    user_id: str,
+    *,
+    role: Optional[str] = None,
+    is_active: Optional[bool] = None,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Update a user's role and/or active flag and return the safe public projection."""
+    updates: List[str] = []
+    params: List[Any] = []
+    if role is not None:
+        updates.append("role = ?")
+        params.append(role.strip().upper())
+    if is_active is not None:
+        updates.append("is_active = ?")
+        params.append(1 if is_active else 0)
+    if not updates:
+        return get_user_by_id(user_id, db_path=db_path)
+
+    params.append(user_id)
+    with get_db(db_path) as conn:
+        conn.execute(
+            f"UPDATE users SET {', '.join(updates)} WHERE id = ?",
+            tuple(params),
+        )
+        row = conn.execute(
+            f"SELECT {_SAFE_USER_COLS} FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    return _normalize_user_row(row) if row is not None else None
+
+
+def insert_canary_file(
+    record: Dict[str, Any],
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Persist a newly deployed ransomware canary honeypot record."""
+    created_at = record.get("created_at") or _utc_now_iso()
+    with get_db(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO canary_files (
+                id, object_key, file_path, sha256_hash, status, created_by, created_at, tripped_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record["id"],
+                record["object_key"],
+                record["file_path"],
+                record["sha256_hash"],
+                record.get("status", "ARMED"),
+                record["created_by"],
+                created_at,
+                record.get("tripped_at", ""),
+            ),
+        )
+        row = conn.execute(
+            "SELECT * FROM canary_files WHERE id = ?",
+            (record["id"],),
+        ).fetchone()
+    return dict(row) if row is not None else {}
+
+
+def list_canary_files(db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """List all deployed ransomware canary honeypots."""
+    with get_db(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM canary_files ORDER BY created_at DESC"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_canary_by_id(
+    canary_id: str,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Fetch a canary record by its primary ID."""
+    with get_db(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM canary_files WHERE id = ?",
+            (canary_id,),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def get_canary_by_key(
+    object_key: str,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Fetch a canary record by its object_key."""
+    with get_db(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM canary_files WHERE object_key = ?",
+            (object_key,),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def mark_canary_tripped(
+    canary_id: str,
+    tripped_at: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Mark an ARMED canary as TRIPPED and record the timestamp."""
+    ts = tripped_at or _utc_now_iso()
+    with get_db(db_path) as conn:
+        conn.execute(
+            "UPDATE canary_files SET status = 'TRIPPED', tripped_at = ? WHERE id = ?",
+            (ts, canary_id),
+        )
+        row = conn.execute(
+            "SELECT * FROM canary_files WHERE id = ?",
+            (canary_id,),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def delete_canary_file(
+    canary_id: str,
+    db_path: Optional[str] = None,
+) -> bool:
+    """Delete a canary record from SQLite."""
+    with get_db(db_path) as conn:
+        cur = conn.execute("DELETE FROM canary_files WHERE id = ?", (canary_id,))
+    return cur.rowcount > 0

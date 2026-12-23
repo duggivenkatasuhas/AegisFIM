@@ -9,3 +9,4 @@ argon2-cffi
 pytest
 httpx
 reportlab
+watchdog

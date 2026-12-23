@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 from botocore.exceptions import ClientError
 
 from app.audit import record_audit_event
+from app.canaries import check_canaries
 from app.config import get_runtime_policy, settings
 from app.database import (
     get_active_maintenance_window,
@@ -20,6 +21,7 @@ from app.database import (
     get_object_version,
     get_object_versions,
     insert_object_version,
+    list_canary_files,
     list_monitored_objects,
     upsert_monitored_object,
 )
@@ -418,8 +420,10 @@ def scan_all_objects(
     storage: Optional[StorageClient] = None,
     db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Verify all registered baselines and auto-register newly discovered bucket objects."""
+    """Verify all registered baselines, check canaries, and auto-register newly discovered bucket objects."""
     client = storage or get_storage_client(db_path=db_path)
+    tripped_canaries = check_canaries(storage=client, actor=actor, db_path=db_path)
+    canary_keys = {c["object_key"] for c in list_canary_files(db_path=db_path)}
     registered = list_monitored_objects(db_path=db_path)
     registered_keys = {item["object_key"] for item in registered}
 
@@ -437,7 +441,7 @@ def scan_all_objects(
     quarantined_new = 0
     for live_obj in client.list_objects():
         key = live_obj["object_key"]
-        if key not in registered_keys:
+        if key not in registered_keys and key not in canary_keys:
             try:
                 reg = register_baseline(
                     key,

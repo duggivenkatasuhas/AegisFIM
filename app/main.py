@@ -48,6 +48,7 @@ from app.auth import (
     verify_csrf,
     verify_password,
 )
+from app.canaries import deploy_canary, remove_canary
 from app.cloud_hub import (
     discover_s3_buckets,
     get_cloud_hub_status,
@@ -83,6 +84,7 @@ from app.database import (
     init_db,
     insert_maintenance_window,
     insert_user,
+    list_canary_files,
     list_maintenance_windows,
     list_malware_scans,
     list_monitored_objects,
@@ -92,6 +94,7 @@ from app.database import (
     mark_notification_read,
     set_system_settings_batch,
     update_user_last_login,
+    update_user_role_or_active,
     upsert_notification_preferences,
 )
 from app.hashing import (
@@ -126,6 +129,7 @@ from app.scheduler import (
     stop_scheduler,
 )
 from app.storage import StorageClient, get_storage_client
+from app.watcher import get_watcher_status, start_watcher, stop_watcher
 
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = BASE_DIR / "templates"
@@ -315,26 +319,51 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     if active_env in {"development", "test"}:
         seed_demo_data(storage=storage, db_path=db_path)
     start_scheduler(db_path=db_path, storage_getter=_storage_for)
+    start_watcher(
+        watch_dir=storage.bucket_dir if storage.backend == "local" else None,
+        db_path=db_path,
+        storage_getter=_storage_for,
+    )
     try:
         yield
     finally:
+        stop_watcher()
         stop_scheduler()
         notification_broker.set_event_loop(None)
 
 
-_DOCS_ENABLED = os.getenv("AEGIS_ENV", settings.AEGIS_ENV).strip().lower() in {
-    "development",
-    "test",
-}
-app = FastAPI(
-    title="AegisFIM",
-    description="Enterprise Cloud File Integrity Monitoring and Malware Scanning",
-    version="0.2.0",
-    lifespan=lifespan,
-    docs_url="/docs" if _DOCS_ENABLED else None,
-    redoc_url="/redoc" if _DOCS_ENABLED else None,
-    openapi_url="/openapi.json" if _DOCS_ENABLED else None,
-)
+def create_app() -> FastAPI:
+    """Build a FastAPI application with environment-aware API docs visibility."""
+    docs_enabled = os.getenv("AEGIS_ENV", settings.AEGIS_ENV).strip().lower() in {
+        "development",
+        "test",
+    }
+    instance = FastAPI(
+        title="AegisFIM",
+        description="Enterprise Cloud File Integrity Monitoring and Malware Scanning",
+        version="0.2.0",
+        lifespan=lifespan,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
+    )
+    if "app" in globals():
+        skip_paths = (
+            set()
+            if docs_enabled
+            else {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
+        )
+        for route in app.router.routes:
+            if getattr(route, "path", None) not in skip_paths:
+                instance.router.routes.append(route)
+        instance.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+        handler = globals().get("login_redirect_handler")
+        if handler is not None:
+            instance.add_exception_handler(LoginRedirectException, handler)
+    return instance
+
+
+app = create_app()
 
 
 @app.middleware("http")
@@ -506,6 +535,19 @@ def _record_login_failure_hit(scope_key: str, client_ip: str, email: str) -> Non
         _LOGIN_FAIL_EMAIL.setdefault(f"{scope_key}:{email}", []).append(now)
 
 
+class UpdateUserRequest(BaseModel):
+    """Payload for ADMIN-only user role or active-status updates."""
+
+    role: Optional[StrictStr] = None
+    is_active: Optional[bool] = None
+
+
+class CanaryCreateRequest(BaseModel):
+    """Payload for deploying a ransomware canary decoy file."""
+
+    object_key: StrictStr = Field(default="_finance_backup.xlsx", min_length=1, max_length=255)
+
+
 class LoginRequest(BaseModel):
     """Payload for user email/password authentication."""
 
@@ -526,6 +568,7 @@ class CreateUserRequest(BaseModel):
 
     email: str = Field(min_length=3, max_length=254)
     full_name: str = Field(default="", max_length=120)
+    display_name: str = Field(default="", max_length=120)
     password: str = Field(min_length=8, max_length=256)
     role: str = "READ_ONLY"
 
@@ -816,7 +859,7 @@ async def api_create_user(
             {
                 "id": f"USR-{uuid4().hex[:12].upper()}",
                 "email": norm_email,
-                "full_name": payload.full_name.strip(),
+                "full_name": (payload.display_name or payload.full_name).strip(),
                 "password_hash": pw_hash,
                 "role": norm_role,
                 "is_active": True,
@@ -833,6 +876,119 @@ async def api_create_user(
         db_path=db_path,
     )
     return JSONResponse(status_code=201, content={"user": created})
+
+
+@app.patch("/api/users/{user_id}")
+async def api_update_user(
+    user_id: str,
+    payload: UpdateUserRequest,
+    request: Request,
+    admin_user: Dict[str, Any] = Depends(require_roles("ADMIN")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
+    """Update a user's role or active status (ADMIN only, prevents self-lockout)."""
+    db_path = _db_path_for(request)
+    if user_id == admin_user["id"]:
+        if payload.is_active is False or (
+            payload.role is not None and payload.role.strip().upper() != "ADMIN"
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="ADMIN cannot deactivate or demote their own account.",
+            )
+
+    norm_role: Optional[str] = None
+    if payload.role is not None:
+        norm_role = payload.role.strip().upper()
+        if norm_role not in VALID_ROLES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid role '{payload.role}'. Must be one of {VALID_ROLES}.",
+            )
+
+    updated = update_user_role_or_active(
+        user_id, role=norm_role, is_active=payload.is_active, db_path=db_path
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+    record_audit_event(
+        event_type="USER_UPDATED",
+        actor=str(admin_user["email"]),
+        object_key=updated["email"],
+        details={"role": updated["role"], "is_active": updated["is_active"]},
+        db_path=db_path,
+    )
+    return JSONResponse(status_code=200, content={"user": updated})
+
+
+@app.get("/api/watcher/status")
+async def api_watcher_status(
+    _user: Dict[str, Any] = Depends(
+        require_roles("ADMIN", "ANALYST", "AUDITOR", "READ_ONLY")
+    ),
+) -> JSONResponse:
+    """Return live watchdog file-watcher status."""
+    return JSONResponse(status_code=200, content=get_watcher_status())
+
+
+@app.get("/api/canaries")
+async def api_list_canaries(
+    request: Request,
+    _user: Dict[str, Any] = Depends(
+        require_roles("ADMIN", "ANALYST", "AUDITOR", "READ_ONLY")
+    ),
+) -> JSONResponse:
+    """List armed and tripped ransomware canary honeypots."""
+    db_path = _db_path_for(request)
+    canaries = list_canary_files(db_path=db_path)
+    armed = sum(1 for c in canaries if c["status"] == "ARMED")
+    tripped = sum(1 for c in canaries if c["status"] == "TRIPPED")
+    return JSONResponse(
+        status_code=200,
+        content={"canaries": canaries, "armed_count": armed, "tripped_count": tripped},
+    )
+
+
+@app.post("/api/canaries", status_code=201)
+async def api_deploy_canary(
+    payload: Optional[CanaryCreateRequest] = Body(default=None),
+    request: Request = None,  # type: ignore[assignment]
+    admin_user: Dict[str, Any] = Depends(require_roles("ADMIN")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
+    """Deploy a ransomware canary decoy file (ADMIN only)."""
+    db_path = _db_path_for(request)
+    storage = _storage_for(request)
+    req_data = payload or CanaryCreateRequest()
+    try:
+        saved = deploy_canary(
+            req_data.object_key,
+            actor=str(admin_user["email"]),
+            storage=storage,
+            db_path=db_path,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse(status_code=201, content={"canary": saved})
+
+
+@app.delete("/api/canaries/{canary_id}")
+async def api_delete_canary(
+    canary_id: str,
+    request: Request,
+    admin_user: Dict[str, Any] = Depends(require_roles("ADMIN")),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
+    """Remove a deployed ransomware canary decoy file (ADMIN only)."""
+    db_path = _db_path_for(request)
+    storage = _storage_for(request)
+    removed = remove_canary(
+        canary_id.strip(), actor=str(admin_user["email"]), storage=storage, db_path=db_path
+    )
+    if not removed:
+        raise HTTPException(status_code=404, detail="Canary not found.")
+    return JSONResponse(status_code=200, content={"deleted": True, "id": canary_id})
 
 
 # ---------------------------------------------------------------------------
@@ -902,6 +1058,13 @@ async def overview_page(
             item for item in risk_bundle["incidents"] if int(item["risk_score"]) > 0
         ]
 
+    canaries = list_canary_files(db_path=db_path)
+    canary_summary = {
+        "canaries": canaries,
+        "armed_count": sum(1 for c in canaries if c["status"] == "ARMED"),
+        "tripped_count": sum(1 for c in canaries if c["status"] == "TRIPPED"),
+    }
+
     return templates.TemplateResponse(
         request,
         "overview.html",
@@ -914,6 +1077,7 @@ async def overview_page(
             "scheduler": get_scheduler_status(),
             "config": active_cfg,
             "active_maintenance": get_active_maintenance_window(db_path=db_path),
+            "canary_summary": canary_summary,
             **_auth_context(request),
         },
     )
@@ -1116,6 +1280,7 @@ async def settings_page(
         {
             "config": _build_active_config(db_path=db_path),
             "scheduler": get_scheduler_status(),
+            "users_list": list_users(db_path=db_path),
             **_auth_context(request),
         },
     )
