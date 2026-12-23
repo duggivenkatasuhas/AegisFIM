@@ -589,10 +589,16 @@ class CreateUserRequest(BaseModel):
 
 
 def _auth_context(request: Request) -> Dict[str, Any]:
-    """Return current_user and csrf_token template context variables."""
+    """Return current_user, csrf_token, and active_maintenance template context variables."""
+    db_path = _db_path_for(request)
+    try:
+        maint = get_active_maintenance_window(db_path=db_path)
+    except Exception:
+        maint = None
     return {
         "current_user": getattr(request.state, "user", None),
         "csrf_token": getattr(request.state, "csrf_token", ""),
+        "active_maintenance": maint,
     }
 
 

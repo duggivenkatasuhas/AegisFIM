@@ -1,0 +1,57 @@
+{% set path = request.url.path if request else '/' %}
+<header class="bg-surface border-b border-border sticky top-0 z-30">
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-md flex items-center justify-between gap-md">
+    <div class="flex items-center gap-md min-w-0">
+      <a href="/" class="flex items-center gap-sm shrink-0">
+        <span class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary text-on-primary">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 2L4 6.5V12.5C4 17.5 7.4 21.8 12 23C16.6 21.8 20 17.5 20 12.5V6.5L12 2Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path>
+            <path d="M9 12L11 14L15.5 9.5" stroke="#76FB91" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+        </span>
+        <span class="font-headline text-headline-md text-on-surface tracking-tight whitespace-nowrap">AegisFIM</span>
+      </a>
+
+      <nav aria-label="Primary" class="hidden xl:flex items-center gap-xs shrink-0">
+        <a href="/" {% if path == '/' %}aria-current="page" class="px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-md whitespace-nowrap"{% else %}class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-md whitespace-nowrap transition-colors"{% endif %}>Overview</a>
+        <a href="/malware" {% if path == '/malware' %}aria-current="page" class="px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-md whitespace-nowrap"{% else %}class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-md whitespace-nowrap transition-colors"{% endif %}>Malware</a>
+        <a href="/hash-compare" {% if path == '/hash-compare' %}aria-current="page" class="px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-md whitespace-nowrap"{% else %}class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-md whitespace-nowrap transition-colors"{% endif %}>Hash Compare</a>
+        <a href="/vault" {% if path == '/vault' %}aria-current="page" class="px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-md whitespace-nowrap"{% else %}class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-md whitespace-nowrap transition-colors"{% endif %}>Vault</a>
+        <a href="/audit" {% if path == '/audit' %}aria-current="page" class="px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-md whitespace-nowrap"{% else %}class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-md whitespace-nowrap transition-colors"{% endif %}>Audit</a>
+        <a href="/settings" {% if path == '/settings' %}aria-current="page" class="px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-md whitespace-nowrap"{% else %}class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-md whitespace-nowrap transition-colors"{% endif %}>Settings</a>
+        <a href="/cloud" {% if path == '/cloud' %}aria-current="page" class="px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-md whitespace-nowrap"{% else %}class="px-sm py-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-md whitespace-nowrap transition-colors"{% endif %}>Cloud Hub</a>
+      </nav>
+    </div>
+
+    <div class="flex items-center gap-sm shrink-0">
+      {% if active_maintenance %}
+      <span class="hidden sm:inline-flex items-center gap-xs px-md py-xs rounded-full bg-slate-100 text-slate-700 border border-slate-300 font-label text-label-sm whitespace-nowrap" title="{{ active_maintenance.label }}">
+        <span class="w-2 h-2 rounded-full bg-blue-500" aria-hidden="true"></span>
+        <span>MAINTENANCE{% if active_maintenance.ticket_id %} ({{ active_maintenance.ticket_id }}){% endif %}</span>
+      </span>
+      {% endif %}
+
+      <button id="aegis-notif-bell-btn" type="button" aria-label="Notifications: 0 unread alerts" class="relative inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface border border-border text-on-surface hover:bg-surface-subtle shrink-0">
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">notifications</span>
+        <span id="aegis-notif-badge" hidden aria-hidden="true" class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-tamper-red text-white font-label text-[10px] font-semibold inline-flex items-center justify-center tabular-nums"></span>
+      </button>
+
+      {% include "partials/user_pill.html" %}
+
+      <details class="relative xl:hidden">
+        <summary class="list-none cursor-pointer inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface border border-border text-on-surface hover:bg-surface-subtle" aria-label="Open navigation menu">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">menu</span>
+        </summary>
+        <div class="absolute right-0 mt-sm w-48 bg-surface border border-border rounded-card shadow-lg p-sm flex flex-col gap-xs z-40">
+          <a href="/" class="px-md py-xs rounded-lg font-label text-label-md {% if path == '/' %}bg-primary text-on-primary{% else %}text-on-surface hover:bg-surface-subtle{% endif %}">Overview</a>
+          <a href="/malware" class="px-md py-xs rounded-lg font-label text-label-md {% if path == '/malware' %}bg-primary text-on-primary{% else %}text-on-surface hover:bg-surface-subtle{% endif %}">Malware</a>
+          <a href="/hash-compare" class="px-md py-xs rounded-lg font-label text-label-md {% if path == '/hash-compare' %}bg-primary text-on-primary{% else %}text-on-surface hover:bg-surface-subtle{% endif %}">Hash Compare</a>
+          <a href="/vault" class="px-md py-xs rounded-lg font-label text-label-md {% if path == '/vault' %}bg-primary text-on-primary{% else %}text-on-surface hover:bg-surface-subtle{% endif %}">Vault</a>
+          <a href="/audit" class="px-md py-xs rounded-lg font-label text-label-md {% if path == '/audit' %}bg-primary text-on-primary{% else %}text-on-surface hover:bg-surface-subtle{% endif %}">Audit</a>
+          <a href="/settings" class="px-md py-xs rounded-lg font-label text-label-md {% if path == '/settings' %}bg-primary text-on-primary{% else %}text-on-surface hover:bg-surface-subtle{% endif %}">Settings</a>
+          <a href="/cloud" class="px-md py-xs rounded-lg font-label text-label-md {% if path == '/cloud' %}bg-primary text-on-primary{% else %}text-on-surface hover:bg-surface-subtle{% endif %}">Cloud Hub</a>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>

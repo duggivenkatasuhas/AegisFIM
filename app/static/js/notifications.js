@@ -176,7 +176,7 @@
       if (item.event_type === "BURST_ALERT" || parsedMeta.is_burst) {
         const burstPill = document.createElement("span");
         burstPill.className =
-          "px-sm py-0.5 rounded-full bg-tamper-tint text-on-tamper-tint font-label text-label-sm";
+          "px-sm py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 font-label text-label-sm";
         burstPill.textContent = "BURST";
         leftMeta.appendChild(burstPill);
       }
@@ -184,7 +184,7 @@
       if (parsedMeta.maintenance_tag === "approved_maintenance") {
         const maintPill = document.createElement("span");
         maintPill.className =
-          "px-sm py-0.5 rounded-full bg-drift-tint text-on-drift-tint font-label text-label-sm";
+          "px-sm py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-300 font-label text-label-sm";
         maintPill.textContent = parsedMeta.ticket_id
           ? `MAINTENANCE (${parsedMeta.ticket_id})`
           : "MAINTENANCE";
