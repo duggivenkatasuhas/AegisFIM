@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, StrictStr, field_validator
 
+from app.ai_assistant import ask_incident_assistant, get_ai_status
 from app.audit import (
     build_forensic_report,
     list_audit_events,
@@ -548,6 +549,15 @@ class CanaryCreateRequest(BaseModel):
     object_key: StrictStr = Field(default="_finance_backup.xlsx", min_length=1, max_length=255)
 
 
+class IncidentAskRequest(BaseModel):
+    """Payload for read-only Aegis AI incident Q&A."""
+
+    object_key: StrictStr = Field(default="", max_length=255)
+    question: StrictStr = Field(min_length=1, max_length=1000)
+    event_type: Optional[StrictStr] = Field(default="", max_length=80)
+    risk_score: int = Field(default=0, ge=0, le=100)
+
+
 class LoginRequest(BaseModel):
     """Payload for user email/password authentication."""
 
@@ -997,6 +1007,51 @@ async def api_delete_canary(
     return JSONResponse(status_code=200, content={"deleted": True, "id": canary_id})
 
 
+@app.get("/api/ai/status")
+async def api_ai_status(
+    _user: Dict[str, Any] = Depends(
+        require_roles("ADMIN", "ANALYST", "AUDITOR", "READ_ONLY")
+    ),
+) -> JSONResponse:
+    """Return whether Gemini AI is configured without exposing credentials."""
+    return JSONResponse(status_code=200, content=get_ai_status())
+
+
+@app.post("/api/incidents/ask")
+async def api_incidents_ask(
+    payload: IncidentAskRequest,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(
+        require_roles("ADMIN", "ANALYST", "AUDITOR", "READ_ONLY")
+    ),
+    _csrf: None = Depends(verify_csrf),
+) -> JSONResponse:
+    """Answer a read-only incident Q&A query with secret redaction and offline fallback."""
+    db_path = _db_path_for(request)
+    storage = _storage_for(request)
+    result = await asyncio.to_thread(
+        ask_incident_assistant,
+        object_key=payload.object_key,
+        question=payload.question,
+        event_type=payload.event_type or "",
+        risk_score=payload.risk_score,
+        storage=storage,
+        db_path=db_path,
+    )
+    record_audit_event(
+        event_type="AI_INCIDENT_QUERY",
+        actor=str(current_user["email"]),
+        object_key=payload.object_key or "incident-qa",
+        details={
+            "mode": result["mode"],
+            "redacted": result["redacted"],
+            "event_type": payload.event_type or "",
+        },
+        db_path=db_path,
+    )
+    return JSONResponse(status_code=200, content=result)
+
+
 # ---------------------------------------------------------------------------
 # HTML Page Routes
 # ---------------------------------------------------------------------------
@@ -1084,6 +1139,7 @@ async def overview_page(
             "config": active_cfg,
             "active_maintenance": get_active_maintenance_window(db_path=db_path),
             "canary_summary": canary_summary,
+            "ai_status": get_ai_status(),
             **_auth_context(request),
         },
     )

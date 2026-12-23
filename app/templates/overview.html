@@ -477,6 +477,19 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               <p class="px-md py-xs rounded-md bg-mint-soft text-on-mint font-body text-body-sm">
                 <strong>Recommended Action:</strong> {{ inc.recommended_action }}
               </p>
+              <div class="pt-sm border-t border-border flex flex-col gap-xs">
+                <div class="flex items-center justify-between gap-sm">
+                  <span class="font-label text-label-sm uppercase text-on-surface-muted">Ask Aegis AI</span>
+                  <span class="px-sm py-0.5 rounded-full font-label text-[10px] {% if ai_status and ai_status.enabled %}bg-emerald-50 text-emerald-700 border border-emerald-200{% else %}bg-slate-100 text-slate-700 border border-slate-300{% endif %}">
+                    {% if ai_status and ai_status.enabled %}Gemini Live{% else %}Offline Mode{% endif %}
+                  </span>
+                </div>
+                <div class="flex items-center gap-xs">
+                  <input type="text" placeholder="Ask about this incident (e.g., Could this be ransomware?)..." class="ai-question-input flex-1 px-md py-xs rounded-full bg-surface border border-border font-body text-body-sm">
+                  <button type="button" data-ai-key="{{ inc.affected_resource }}" data-ai-score="{{ inc.risk_score }}" data-ai-event="{{ inc.severity }}" class="ask-ai-btn px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-sm shrink-0">Ask Aegis AI</button>
+                </div>
+                <p class="ai-answer-box hidden px-md py-xs rounded-md bg-surface border border-border font-body text-body-sm text-on-surface"></p>
+              </div>
             </div>
           </details>
           {% endfor %}
@@ -716,6 +729,58 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         if (diffModal && !diffModal.hidden) diffModal.hidden = true;
         if (maintModal && !maintModal.hidden) maintModal.hidden = true;
       });
+
+      document.querySelectorAll('.ask-ai-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const wrap = btn.closest('div').parentElement;
+          const input = wrap.querySelector('.ai-question-input');
+          const box = wrap.querySelector('.ai-answer-box');
+          const question = (input ? input.value : '').trim() || 'Why is this incident risky and how should I respond?';
+          btn.disabled = true;
+          box.classList.remove('hidden');
+          box.textContent = 'Analyzing incident...';
+          try {
+            const resp = await fetch('/api/incidents/ask', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                object_key: btn.getAttribute('data-ai-key') || '',
+                question,
+                event_type: btn.getAttribute('data-ai-event') || '',
+                risk_score: Number(btn.getAttribute('data-ai-score') || 0),
+              }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            box.textContent = resp.ok ? `[${data.mode}] ${data.answer}` : (data.detail || 'AI query failed.');
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      });
+
+      const diffAskBtn = document.getElementById('diff-ask-ai-btn');
+      if (diffAskBtn) {
+        diffAskBtn.addEventListener('click', async () => {
+          const input = document.getElementById('diff-ai-question');
+          const ans = document.getElementById('diff-ai-answer');
+          const key = (diffTitle.textContent || '').replace('Config Diff: ', '').trim();
+          const question = (input ? input.value : '').trim() || 'Why is this diff risky?';
+          diffAskBtn.disabled = true;
+          ans.hidden = false;
+          ans.textContent = 'Analyzing diff...';
+          try {
+            const resp = await fetch('/api/incidents/ask', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ object_key: key, question, event_type: 'CONFIG_DIFF' }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            ans.textContent = resp.ok ? `[${data.mode}] ${data.answer}` : (data.detail || 'AI query failed.');
+          } finally {
+            diffAskBtn.disabled = false;
+          }
+        });
+      }
     })();
   </script>
 
@@ -730,6 +795,13 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         <button id="close-diff-modal-btn" type="button" class="px-md py-xs rounded-full bg-canvas border border-border font-label text-label-sm">Close</button>
       </div>
       <div id="semantic-diff-body" class="overflow-y-auto flex flex-col gap-0.5 border border-border rounded-lg p-sm bg-canvas"></div>
+      <div class="pt-sm border-t border-border flex flex-col gap-xs">
+        <div class="flex items-center gap-xs">
+          <input id="diff-ai-question" type="text" placeholder="Ask Aegis AI about this diff (e.g., Why is this diff risky?)..." class="flex-1 px-md py-xs rounded-full bg-canvas border border-border font-body text-body-sm">
+          <button id="diff-ask-ai-btn" type="button" class="px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-sm shrink-0">Ask Aegis AI</button>
+        </div>
+        <p id="diff-ai-answer" hidden class="px-md py-xs rounded-md bg-canvas border border-border font-body text-body-sm text-on-surface"></p>
+      </div>
     </div>
   </div>
 

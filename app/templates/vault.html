@@ -388,6 +388,30 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           if (ev.key === 'Escape' && !diffModal.hidden) diffModal.hidden = true;
         });
       }
+
+      const vaultAskBtn = document.getElementById('vault-diff-ask-ai-btn');
+      if (vaultAskBtn) {
+        vaultAskBtn.addEventListener('click', async () => {
+          const input = document.getElementById('vault-diff-ai-question');
+          const ans = document.getElementById('vault-diff-ai-answer');
+          const key = (diffTitle.textContent || '').replace('Config Diff: ', '').trim();
+          const question = (input ? input.value : '').trim() || 'How do I roll this back?';
+          vaultAskBtn.disabled = true;
+          ans.hidden = false;
+          ans.textContent = 'Analyzing...';
+          try {
+            const resp = await fetch('/api/incidents/ask', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ object_key: key, question, event_type: 'VAULT_DIFF' }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            ans.textContent = resp.ok ? `[${data.mode}] ${data.answer}` : (data.detail || 'AI query failed.');
+          } finally {
+            vaultAskBtn.disabled = false;
+          }
+        });
+      }
     })();
   </script>
 
@@ -401,6 +425,13 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         <button id="close-vault-diff-btn" type="button" class="px-md py-xs rounded-full bg-canvas border border-border font-label text-label-sm">Close</button>
       </div>
       <div id="vault-diff-body" class="overflow-y-auto flex flex-col gap-0.5 border border-border rounded-lg p-sm bg-canvas"></div>
+      <div class="pt-sm border-t border-border flex flex-col gap-xs">
+        <div class="flex items-center gap-xs">
+          <input id="vault-diff-ai-question" type="text" placeholder="Ask Aegis AI (e.g., How do I roll this back?)..." class="flex-1 px-md py-xs rounded-full bg-canvas border border-border font-body text-body-sm">
+          <button id="vault-diff-ask-ai-btn" type="button" class="px-md py-xs rounded-full bg-primary text-on-primary font-label text-label-sm shrink-0">Ask Aegis AI</button>
+        </div>
+        <p id="vault-diff-ai-answer" hidden class="px-md py-xs rounded-md bg-canvas border border-border font-body text-body-sm text-on-surface"></p>
+      </div>
     </div>
   </div>
 
