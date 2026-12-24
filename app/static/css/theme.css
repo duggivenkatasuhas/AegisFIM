@@ -376,6 +376,68 @@ summary:focus-visible,
   .shimmer {
     animation: aegis-shimmer-sweep 1.2s linear infinite;
   }
+
+  /* Cross-document MPA View Transitions (zero layout shift, 140-180ms) */
+  @view-transition {
+    navigation: auto;
+  }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 160ms;
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  ::view-transition-group(aegis-brand),
+  ::view-transition-group(aegis-nav-active) {
+    animation-duration: 180ms;
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  /* Signature Hero Shield & Overview Scan-Ring */
+  @keyframes aegis-stroke-draw {
+    from {
+      stroke-dashoffset: 64;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  @keyframes aegis-ring-spin {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .aegis-hero-shield .aegis-shield-outline {
+    stroke-dasharray: 64;
+    stroke-dashoffset: 0;
+    animation: aegis-stroke-draw 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .aegis-hero-shield .aegis-shield-check {
+    stroke-dasharray: 24;
+    stroke-dashoffset: 0;
+    animation: aegis-stroke-draw 420ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both;
+  }
+
+  .aegis-hero-shield:hover .aegis-shield-check,
+  .aegis-hero-ring:hover .aegis-ring-arc {
+    animation: aegis-stroke-draw 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .aegis-hero-ring .aegis-ring-arc {
+    stroke-dasharray: 56;
+    stroke-dashoffset: 0;
+    transform-origin: center;
+    animation:
+      aegis-stroke-draw 540ms cubic-bezier(0.16, 1, 0.3, 1) both,
+      aegis-ring-spin 9s linear infinite;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -383,8 +445,12 @@ summary:focus-visible,
   .aegis-logo::before,
   .bento-enter,
   .mint-pulse,
-  .shimmer {
+  .shimmer,
+  .aegis-hero-shield .aegis-shield-outline,
+  .aegis-hero-shield .aegis-shield-check,
+  .aegis-hero-ring .aegis-ring-arc {
     animation: none !important;
+    stroke-dashoffset: 0 !important;
   }
 
   .aegis-ambient-bg::after {

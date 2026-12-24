@@ -124,7 +124,16 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       <section class="flex flex-col md:flex-row md:items-end justify-between gap-lg">
         <div class="flex flex-col gap-xs">
           <p class="font-label text-label-sm uppercase text-on-surface-muted" data-design-text-token="label-sm">REAL-TIME OBJECT INTEGRITY &amp; RECOVERY</p>
-          <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Overview Panel</h1>
+          <div class="flex items-center gap-sm">
+            <!-- Optional animated scan-ring slot: replace with local Lottie/Rive under app/static/assets/ if desired -->
+            <span class="aegis-hero-ring inline-flex items-center justify-center w-7 h-7 rounded-full bg-primary text-on-primary shrink-0" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" stroke="rgba(255,255,255,0.22)" stroke-width="2"></circle>
+                <circle class="aegis-ring-arc" cx="12" cy="12" r="9" stroke="#76FB91" stroke-width="2.2" stroke-linecap="round"></circle>
+              </svg>
+            </span>
+            <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Overview Panel</h1>
+          </div>
         </div>
 
         <div class="flex flex-wrap items-center gap-md">
