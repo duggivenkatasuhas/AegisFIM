@@ -70,7 +70,8 @@ globalThis.tailwind.config = {
   </style>
 </head>
 <body class="bg-canvas text-on-surface font-body antialiased">
-  <div class="min-h-screen flex flex-col">
+  <div class="aegis-ambient-bg" aria-hidden="true"></div>
+  <div class="relative z-10 min-h-screen flex flex-col">
     {% include "partials/navbar.html" %}
 
     <main class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-xl flex flex-col gap-xl">

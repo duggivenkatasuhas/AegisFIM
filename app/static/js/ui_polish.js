@@ -1,7 +1,9 @@
 /**
  * AegisFIM UI Polish:
- *  - 550ms count-up animation for [data-countup] KPI metrics
- *  - showToast(message, type) bottom-right pill notifications
+ *  - Subtle GPU-composited ambient parallax (--px, --py) on scroll/pointer move
+ *  - Card spotlight follow (--mx, --my) inside .card-hover
+ *  - Snappy 380ms/550ms count-up animation for [data-countup] KPI metrics
+ *  - showToast(message, type) bottom-right pill notifications (190ms in / 130ms out)
  *  - Copy-to-clipboard checkmark feedback
  */
 (function () {
@@ -10,7 +12,61 @@
     window.matchMedia &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  // 1. Bottom-right toast notification system
+  // 1. Subtle ambient dot-matrix parallax (--px, --py) via rAF
+  if (!prefersReducedMotion) {
+    let targetPx = 0;
+    let targetPy = 0;
+    let rafPending = false;
+
+    function flushParallax() {
+      rafPending = false;
+      const root = document.documentElement;
+      root.style.setProperty("--px", targetPx.toFixed(1) + "px");
+      root.style.setProperty("--py", targetPy.toFixed(1) + "px");
+    }
+
+    window.addEventListener(
+      "pointermove",
+      (ev) => {
+        const nx = ev.clientX / Math.max(1, window.innerWidth) - 0.5;
+        const ny = ev.clientY / Math.max(1, window.innerHeight) - 0.5;
+        targetPx = -nx * 10;
+        targetPy = -ny * 10 - (window.scrollY % 24) * 0.25;
+        if (!rafPending) {
+          rafPending = true;
+          requestAnimationFrame(flushParallax);
+        }
+      },
+      { passive: true }
+    );
+
+    window.addEventListener(
+      "scroll",
+      () => {
+        targetPy = -((window.scrollY % 48) * 0.25);
+        if (!rafPending) {
+          rafPending = true;
+          requestAnimationFrame(flushParallax);
+        }
+      },
+      { passive: true }
+    );
+
+    // 2. Card spotlight follow (--mx, --my)
+    document.addEventListener(
+      "pointermove",
+      (ev) => {
+        const card = ev.target && ev.target.closest ? ev.target.closest(".card-hover") : null;
+        if (!card) return;
+        const rect = card.getBoundingClientRect();
+        card.style.setProperty("--mx", Math.round(ev.clientX - rect.left) + "px");
+        card.style.setProperty("--my", Math.round(ev.clientY - rect.top) + "px");
+      },
+      { passive: true }
+    );
+  }
+
+  // 3. Bottom-right toast notification system (190ms in / 130ms out)
   let toastContainer = null;
   function ensureToastContainer() {
     if (toastContainer && document.body.contains(toastContainer)) {
@@ -48,9 +104,9 @@
       toneClasses;
     pill.style.transition = prefersReducedMotion
       ? "none"
-      : "opacity 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1)";
+      : "opacity 190ms cubic-bezier(0.16, 1, 0.3, 1), transform 190ms cubic-bezier(0.16, 1, 0.3, 1)";
     pill.style.opacity = prefersReducedMotion ? "1" : "0";
-    pill.style.transform = prefersReducedMotion ? "none" : "translateY(8px)";
+    pill.style.transform = prefersReducedMotion ? "none" : "translate3d(0, 8px, 0) scale(0.97)";
 
     const dot = document.createElement("span");
     dot.className = "w-2 h-2 rounded-full shrink-0";
@@ -66,28 +122,29 @@
     if (!prefersReducedMotion) {
       requestAnimationFrame(() => {
         pill.style.opacity = "1";
-        pill.style.transform = "translateY(0)";
+        pill.style.transform = "translate3d(0, 0, 0) scale(1)";
       });
     }
 
     window.setTimeout(() => {
       if (!prefersReducedMotion) {
+        pill.style.transition = "opacity 130ms ease, transform 130ms ease";
         pill.style.opacity = "0";
-        pill.style.transform = "translateY(8px)";
-        window.setTimeout(() => pill.remove(), 240);
+        pill.style.transform = "translate3d(0, 6px, 0) scale(0.97)";
+        window.setTimeout(() => pill.remove(), 140);
       } else {
         pill.remove();
       }
-    }, 3200);
+    }, 3000);
   };
 
-  // 2. Smooth 550ms count-up animation for [data-countup] elements
+  // 4. Snappy 420ms count-up animation for [data-countup] elements
   function animateCountUps() {
     if (prefersReducedMotion) return;
     const nodes = document.querySelectorAll("[data-countup]");
     if (!nodes.length) return;
 
-    const durationMs = 550;
+    const durationMs = 420;
     nodes.forEach((el) => {
       const rawText = (el.textContent || "").trim();
       const match = rawText.match(/^([^0-9.-]*)(-?\d+(?:\.\d+)?)(.*)$/);
@@ -116,10 +173,10 @@
     });
   }
 
-  // 3. Copy-to-clipboard checkmark + toast feedback on [data-copy] buttons
+  // 5. Copy-to-clipboard checkmark + toast feedback on [data-copy] buttons
   function bindCopyButtons() {
     document.addEventListener("click", async (ev) => {
-      const btn = ev.target.closest("[data-copy]");
+      const btn = ev.target && ev.target.closest ? ev.target.closest("[data-copy]") : null;
       if (!btn) return;
       const value = btn.getAttribute("data-copy") || "";
       if (!value) return;
@@ -138,7 +195,7 @@
         window.setTimeout(() => {
           icon.textContent = prev;
           btn.classList.remove("text-emerald-600");
-        }, 1400);
+        }, 1200);
       }
       if (typeof window.showToast === "function") {
         window.showToast("Copied digest to clipboard", "success");
